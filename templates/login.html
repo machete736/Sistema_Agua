@@ -233,6 +233,8 @@
 
       <h3 style="text-align: center;">Sistema de Agua<br></h3>
 
+      {% if bloqueo %}<div style="background:#fdecee;color:#a61b2b;border-radius:12px;padding:10px 12px;font-size:.9rem;margin-bottom:14px;text-align:center">{{ bloqueo }}</div>{% endif %}
+
       <form method="post" action="{{ request.path }}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">

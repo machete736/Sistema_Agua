@@ -20,6 +20,7 @@ from openpyxl.utils import get_column_letter
 from django.db import transaction
 from django.utils import timezone
 from datetime import datetime
+from . import intentos
 from .ticket import Ticket, bs, monto_a_literal
 from .models import Socio, Medidor, Tarifa, Lectura, Cobro, Pago, QRGenerico, QRBanco, Afiliacion, Bitacora, CategoriaEgreso, Egreso, CategoriaIngreso, IngresoExtra, registrar_bitacora, Junta, FUNCIONES_JUNTA
 from .models import Asistencia, CambioMedidor, EventoAsistencia, MultaAsistencia
@@ -185,9 +186,17 @@ def login_view(request, slug=None):
         return redirect(redirect_por_rol(request.user))
 
     form = AuthenticationForm(request, data=request.POST or None)
+    nombre = request.POST.get('username', '') if request.method == 'POST' else ''
+    if request.method == 'POST' and intentos.bloqueado(request, nombre):
+        return render(request, 'login.html', {
+            'form': AuthenticationForm(request), 'junta_pagina': junta_pagina,
+            'bloqueo': f'Demasiados intentos fallidos. Espera {intentos.MINUTOS} minutos y vuelve a probar.'})
+    if request.method == 'POST' and not form.is_valid():
+        intentos.fallo(request, nombre)
 
     if request.method == 'POST' and form.is_valid():
         usuario = form.get_user()
+        intentos.acierto(request, nombre)
 
         if usuario.es_dueno_saas:
             login(request, usuario)

@@ -29,7 +29,7 @@ def get_ip_actual():
 def _obtener_ip(request):
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
     if x_forwarded_for:
-        return x_forwarded_for.split(',')[0].strip()
+        return x_forwarded_for.split(',')[-1].strip()  # la última: la pone Railway (las primeras se pueden inventar)
     return request.META.get('REMOTE_ADDR')
 
 

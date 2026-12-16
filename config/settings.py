@@ -163,3 +163,11 @@ LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/login/'
 GOOGLE_VISION_API_KEY = config('GOOGLE_VISION_API_KEY', default='')
+# =============================================================
+# SEGURIDAD EN PRODUCCIÓN (Railway entrega https por delante)
+# =============================================================
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = True   # la sesión nunca viaja por http
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30  # el navegador ya no intenta entrar por http
