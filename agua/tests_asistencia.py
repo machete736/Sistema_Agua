@@ -232,6 +232,22 @@ class FotosYPermisosTests(BaseAsistencia):
         self.assertContains(r, 'Ana Mamani')
         self.assertContains(r, Socio.todos.get(pk=self.ana.pk).codigo_asistencia)
 
+    def test_un_carnet_por_medidor_con_manzano_y_parcela(self):
+        with tenant.en_junta(self.junta):
+            Medidor.objects.create(socio=self.ana, numero_medidor='M-10', manzano='12', parcela='4')
+            Medidor.objects.create(socio=self.ana, numero_medidor='M-11', manzano='12', parcela='5')
+            Medidor.objects.create(socio=self.ana, numero_medidor='M-99', estado='Dado de baja')
+        r = self.client.get(reverse('asistencia_carnets') + f'?socio={self.ana.pk}')
+        self.assertEqual(len(r.context['carnets']), 2)
+        self.assertContains(r, 'Medidor Nº: <strong>M-10</strong>')
+        self.assertContains(r, 'Mz. 12 · Parcela 5')
+        self.assertNotContains(r, 'M-99')
+        self.assertContains(r, 'CI: <strong>111</strong>')
+        codigo = Socio.todos.get(pk=self.ana.pk).codigo_asistencia
+        self.assertContains(r, f'data-codigo="{codigo}"', count=2)  # el mismo QR en los dos
+        r = self.client.get(reverse('asistencia_carnets') + f'?socio={self.beto.pk}')
+        self.assertEqual(len(r.context['carnets']), 1)  # sin medidor: un carnet igual
+
     def test_pantallas_abren(self):
         evento = self.crear_evento()
         for nombre, args in [('asistencia_eventos', []), ('asistencia_evento', [evento.pk]),

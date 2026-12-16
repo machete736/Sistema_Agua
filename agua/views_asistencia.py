@@ -581,15 +581,19 @@ def socio_nuevo_qr(request, pk):
 @es_admin_o_tesorero
 @requiere('asistencia')
 def carnets_imprimir(request):
-    """Carnets de 15 x 8 cm para imprimir y recortar (los elegidos o todos)."""
+    """Carnets de 15 x 8 cm para imprimir y recortar (los elegidos o todos): uno por cada medidor del socio
+    (con su número, manzano y parcela), todos con el mismo QR del socio. Sin medidor, uno solo."""
     ids = request.GET.getlist('socio')
-    socios = socios_que_deben_asistir()
+    socios = socios_que_deben_asistir().prefetch_related('medidores_titular')
     if ids:
         socios = socios.filter(pk__in=ids)
-    socios = list(socios)
+    carnets = []
     for s in socios:
         s.codigo_qr()
-    return render(request, 'asistencia/carnets.html', {'socios': socios})
+        medidores = sorted((m for m in s.medidores_titular.all() if m.estado != 'Dado de baja'),
+                           key=lambda m: (m.numero_medidor or ''))
+        carnets += [{'socio': s, 'medidor': m} for m in medidores or [None]]
+    return render(request, 'asistencia/carnets.html', {'carnets': carnets, 'n_socios': len({c['socio'].pk for c in carnets})})
 
 
 # =============================================================
