@@ -16,12 +16,18 @@ Contrato (igual para todos los sistemas del dueño):
   POST /central-api/clientes/<id>/suspender/ -> {"id", "activo": false}
   POST /central-api/clientes/<id>/activar/   -> {"id", "activo": true}
   POST /central-api/clientes/<id>/funciones/ con {"funciones": {"<id>": valor}} -> el cliente como en estado/
+  POST /central-api/clientes/<id>/clave/     con {"usuario": "<admin>"} -> {"usuario", "clave", "ingreso"}
+
+Cada cliente trae "acceso": {"ingreso": "/<dirección>/", "usuarios": [administradores activos]}. "clave/"
+le pone una contraseña nueva (al azar) a uno de esos administradores y la devuelve UNA vez: la central
+se la muestra al dueño para pasársela al cliente que la olvidó, sin guardarla.
 
 Cada función: {"id", "nombre", "tipo": "si_no" | "opcion", "valor", "opciones": [[valor, texto], ...]
 (solo en "opcion"), "aviso": texto opcional}. Agua no tiene planes: "plan" va en null.
 """
 import hmac
 import json
+import secrets
 from functools import wraps
 
 from django.conf import settings
@@ -75,7 +81,24 @@ def _junta_json(junta):
         },
         'funciones': _funciones(junta),
         'plan': None,
+        'acceso': _acceso(junta),
     }
+
+
+def _administradores(junta):
+    return Usuario.todos.filter(junta=junta, rol=Usuario.ROL_ADMIN, is_active=True).order_by('username')
+
+
+def _acceso(junta):
+    return {'ingreso': f'/{junta.slug}/', 'usuarios': list(_administradores(junta).values_list('username', flat=True))}
+
+
+LETRAS_CLAVE = 'abcdefghjkmnpqrstuvwxyz23456789'  # sin 0/o, 1/l/i: se dicta sin confundir
+
+
+def clave_al_azar():
+    """Ej.: k7m2-p9qx-3hta (12 letras al azar, fácil de dictar por teléfono)."""
+    return '-'.join(''.join(secrets.choice(LETRAS_CLAVE) for _ in range(4)) for _ in range(3))
 
 
 @con_clave_central
@@ -144,6 +167,27 @@ def funciones(request, slug):
             registrar_bitacora(Bitacora.ACCION_EDITAR, 'Junta', junta.pk, junta.nombre,
                                detalles='Desde la plataforma central: ' + '; '.join(cambios))
     return JsonResponse(_junta_json(junta))
+
+
+@con_clave_central
+@require_POST
+def nueva_clave(request, slug):
+    """Contraseña nueva para un administrador de la junta (lo olvidó). Se devuelve una sola vez."""
+    junta = get_object_or_404(Junta, slug=slug)
+    try:
+        nombre = str(json.loads(request.body or b'{}').get('usuario') or '')
+    except (ValueError, AttributeError):
+        nombre = ''
+    usuario = _administradores(junta).filter(username=nombre).first()
+    if usuario is None:
+        return JsonResponse({'errores': {'usuario': 'No es un administrador activo de esta junta.'}}, status=400)
+    clave = clave_al_azar()
+    usuario.set_password(clave)  # cierra también las sesiones abiertas de ese usuario
+    usuario.save(update_fields=['password'])
+    with tenant.en_junta(junta):
+        registrar_bitacora(Bitacora.ACCION_EDITAR, 'Usuario', usuario.pk, usuario.username,
+                           detalles='Contraseña nueva desde la plataforma central.')
+    return JsonResponse({'usuario': usuario.username, 'clave': clave, 'ingreso': f'/{junta.slug}/'})
 
 
 # ── Entrar desde la central sin contraseña ──

@@ -134,3 +134,45 @@ class EntrarDesdeLaCentralTests(TestCase):
     @override_settings(CENTRAL_API_CLAVE='')
     def test_sin_clave_no_existe(self):
         self.assertEqual(self.client.post('/central-api/entrar/', {'pase': 'x'}).status_code, 404)
+
+
+@override_settings(CENTRAL_API_CLAVE=CLAVE)
+class NuevaClaveDesdeLaCentralTests(TestCase):
+    def setUp(self):
+        self.junta = Junta.objects.create(nombre='Junta A', slug='junta-a')
+        self.otra = Junta.objects.create(nombre='Junta B', slug='junta-b')
+        self.admin = Usuario.objects.create_user('admin_a', password='vieja-clave-123', rol='admin', junta=self.junta)
+        self.tesorero = Usuario.objects.create_user('teso_a', password='x' * 12, rol='tesorero', junta=self.junta)
+        self.admin_b = Usuario.objects.create_user('admin_b', password='x' * 12, rol='admin', junta=self.otra)
+        self.auth = {'HTTP_AUTHORIZATION': f'Bearer {CLAVE}'}
+
+    def pedir(self, slug, usuario, **extra):
+        return self.client.post(f'/central-api/clientes/{slug}/clave/', json.dumps({'usuario': usuario}),
+                                content_type='application/json', **(extra or self.auth))
+
+    def test_estado_trae_el_ingreso_y_los_administradores(self):
+        r = self.client.get('/central-api/estado/', **self.auth)
+        junta = next(c for c in r.json()['clientes'] if c['id'] == 'junta-a')
+        self.assertEqual(junta['acceso'], {'ingreso': '/junta-a/', 'usuarios': ['admin_a']})
+
+    def test_pone_una_clave_nueva_y_la_devuelve(self):
+        r = self.pedir('junta-a', 'admin_a')
+        self.assertEqual(r.status_code, 200)
+        datos = r.json()
+        self.assertEqual((datos['usuario'], datos['ingreso']), ('admin_a', '/junta-a/'))
+        self.assertRegex(datos['clave'], r'^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$')
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.check_password(datos['clave']))
+        self.assertFalse(self.admin.check_password('vieja-clave-123'))
+        self.assertNotEqual(self.pedir('junta-a', 'admin_a').json()['clave'], datos['clave'])
+
+    def test_solo_administradores_de_esa_junta(self):
+        for slug, usuario in [('junta-a', 'teso_a'), ('junta-a', 'admin_b'), ('junta-a', ''), ('junta-a', 'nadie')]:
+            self.assertEqual(self.pedir(slug, usuario).status_code, 400, usuario)
+        self.admin_b.refresh_from_db()
+        self.assertTrue(self.admin_b.check_password('x' * 12))
+
+    def test_sin_clave_de_la_central_no(self):
+        self.assertEqual(self.pedir('junta-a', 'admin_a', HTTP_AUTHORIZATION='Bearer otra').status_code, 401)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.check_password('vieja-clave-123'))
