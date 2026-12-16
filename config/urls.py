@@ -10,6 +10,7 @@ urlpatterns = [
     # API privada de la plataforma central (antes de agua.urls: ahí la
     # ruta /<slug>/ de ingreso de cada junta atraparía todo lo demás).
     path('central-api/estado/', views_central.estado, name='central_estado'),
+    path('central-api/entrar/', views_central.entrar, name='central_entrar'),
     path('central-api/clientes/<slug:slug>/suspender/', views_central.suspender, name='central_suspender'),
     path('central-api/clientes/<slug:slug>/activar/', views_central.activar, name='central_activar'),
     path('central-api/clientes/<slug:slug>/funciones/', views_central.funciones, name='central_funciones'),

@@ -31,7 +31,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from . import tenant
-from .models import FUNCIONES_JUNTA, Bitacora, Junta, Socio, registrar_bitacora
+from .models import FUNCIONES_JUNTA, Bitacora, Junta, Socio, Usuario, registrar_bitacora
 from .views_plataforma import _banco_listo
 
 # Funciones de sí/no que la central puede prender o apagar (campos de Junta).
@@ -144,3 +144,46 @@ def funciones(request, slug):
             registrar_bitacora(Bitacora.ACCION_EDITAR, 'Junta', junta.pk, junta.nombre,
                                detalles='Desde la plataforma central: ' + '; '.join(cambios))
     return JsonResponse(_junta_json(junta))
+
+
+# ── Entrar desde la central sin contraseña ──
+# La central firma un pase con la misma CENTRAL_API_CLAVE: vale 60 segundos y una
+# sola vez. Se entra como el usuario "central.dueno" (dueño del SaaS, sin
+# contraseña: no se puede usar en la pantalla de ingreso).
+SAL_ENTRAR = 'central-entrar'
+USUARIO_CENTRAL = 'central.dueno'
+PASE_SEGUNDOS = 60
+
+
+def _usuario_central():
+    usuario, nuevo = Usuario.todos.get_or_create(username=USUARIO_CENTRAL, defaults={
+        'is_superuser': True, 'is_staff': True, 'first_name': 'Dueño (desde la central)'})
+    if nuevo or usuario.has_usable_password() or not usuario.is_superuser or not usuario.is_active:
+        usuario.is_superuser = usuario.is_staff = usuario.is_active = True
+        usuario.set_unusable_password()
+        usuario.save()
+    return usuario
+
+
+@csrf_exempt
+@require_POST
+def entrar(request):
+    from django.contrib.auth import login
+    from django.core import signing
+    from django.core.cache import cache
+    from django.http import HttpResponseForbidden
+    from django.shortcuts import redirect
+
+    clave = getattr(settings, 'CENTRAL_API_CLAVE', '')
+    if len(clave) < LARGO_MINIMO_CLAVE:
+        return JsonResponse({'error': 'No encontrado.'}, status=404)
+    try:
+        pase = signing.loads(request.POST.get('pase', ''), key=clave, salt=SAL_ENTRAR, max_age=PASE_SEGUNDOS)
+    except signing.BadSignature:
+        return HttpResponseForbidden('El pase venció o no es válido. Vuelve a entrar desde la central.')
+    numero = str(pase.get('n', '')) if isinstance(pase, dict) else ''
+    # cache.add solo guarda si no existía: el mismo pase no sirve dos veces.
+    if len(numero) < 16 or not cache.add(f'central-pase:{numero}', 1, PASE_SEGUNDOS * 2):
+        return HttpResponseForbidden('Ese pase ya se usó. Vuelve a entrar desde la central.')
+    login(request, _usuario_central(), backend='django.contrib.auth.backends.ModelBackend')
+    return redirect('plataforma')

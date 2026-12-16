@@ -97,3 +97,40 @@ class CentralFuncionesTests(TestCase):
         r = self.client.post(self.url, json.dumps({'funciones': {'asistencia': True}}),
                              content_type='application/json')
         self.assertEqual(r.status_code, 401)
+
+
+@override_settings(CENTRAL_API_CLAVE=CLAVE)
+class EntrarDesdeLaCentralTests(TestCase):
+    def pase(self, clave=CLAVE, numero=None):
+        import secrets
+        from django.core import signing
+        return signing.dumps({'n': numero or secrets.token_urlsafe(16)}, key=clave, salt='central-entrar')
+
+    def test_entra_a_la_plataforma_sin_contrasena(self):
+        r = self.client.post('/central-api/entrar/', {'pase': self.pase()})
+        self.assertRedirects(r, '/plataforma/', fetch_redirect_response=False)
+        self.assertEqual(self.client.get('/plataforma/').status_code, 200)
+        usuario = Usuario.todos.get(username='central.dueno')
+        self.assertTrue(usuario.is_superuser)
+        self.assertFalse(usuario.has_usable_password())  # no se puede entrar con él por la pantalla de ingreso
+
+    def test_el_pase_sirve_una_sola_vez(self):
+        pase = self.pase()
+        self.client.post('/central-api/entrar/', {'pase': pase})
+        self.client.logout()
+        self.assertEqual(self.client.post('/central-api/entrar/', {'pase': pase}).status_code, 403)
+
+    def test_pase_vencido_o_falso_no_entra(self):
+        import time
+        from unittest import mock
+        pase = self.pase()
+        with mock.patch('django.core.signing.time.time', return_value=time.time() + 120):
+            self.assertEqual(self.client.post('/central-api/entrar/', {'pase': pase}).status_code, 403)
+        self.assertEqual(self.client.post('/central-api/entrar/', {'pase': self.pase(clave='x' * 40)}).status_code, 403)
+        self.assertEqual(self.client.post('/central-api/entrar/', {'pase': 'cualquier-cosa'}).status_code, 403)
+        self.assertEqual(self.client.get('/central-api/entrar/').status_code, 405)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    @override_settings(CENTRAL_API_CLAVE='')
+    def test_sin_clave_no_existe(self):
+        self.assertEqual(self.client.post('/central-api/entrar/', {'pase': 'x'}).status_code, 404)
