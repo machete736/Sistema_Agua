@@ -176,3 +176,39 @@ class NuevaClaveDesdeLaCentralTests(TestCase):
         self.assertEqual(self.pedir('junta-a', 'admin_a', HTTP_AUTHORIZATION='Bearer otra').status_code, 401)
         self.admin.refresh_from_db()
         self.assertTrue(self.admin.check_password('vieja-clave-123'))
+
+
+@override_settings(CENTRAL_API_CLAVE=CLAVE)
+class EntrarAUnaJuntaTests(TestCase):
+    def setUp(self):
+        self.junta = Junta.objects.create(nombre='Junta A', slug='junta-a')
+        self.ana = Usuario.objects.create_user('ana', password='x' * 12, rol='admin', junta=self.junta)
+        self.zoe = Usuario.objects.create_user('zoe', password='x' * 12, rol='admin', junta=self.junta)
+        self.teso = Usuario.objects.create_user('teso', password='x' * 12, rol='tesorero', junta=self.junta)
+
+    def pase(self, **datos):
+        import secrets
+        from django.core import signing
+        return signing.dumps({'n': secrets.token_urlsafe(16), **datos}, key=CLAVE, salt='central-entrar')
+
+    def test_entra_a_la_junta_como_su_administrador(self):
+        r = self.client.post('/central-api/entrar/', {'pase': self.pase(c='junta-a')})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(int(self.client.session['_auth_user_id']), self.ana.pk)
+        self.assertEqual(self.client.get(r.url, follow=True).status_code, 200)
+
+    def test_puede_elegir_cual_administrador(self):
+        self.client.post('/central-api/entrar/', {'pase': self.pase(c='junta-a', u='zoe')})
+        self.assertEqual(int(self.client.session['_auth_user_id']), self.zoe.pk)
+
+    def test_no_entra_como_quien_no_es_administrador(self):
+        r = self.client.post('/central-api/entrar/', {'pase': self.pase(c='junta-a', u='teso')})
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_junta_suspendida_o_inexistente(self):
+        self.assertEqual(self.client.post('/central-api/entrar/', {'pase': self.pase(c='no-hay')}).status_code, 403)
+        self.junta.activa = False
+        self.junta.save()
+        self.assertEqual(self.client.post('/central-api/entrar/', {'pase': self.pase(c='junta-a')}).status_code, 403)
+        self.assertNotIn('_auth_user_id', self.client.session)

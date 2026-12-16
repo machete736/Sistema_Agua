@@ -192,8 +192,10 @@ def nueva_clave(request, slug):
 
 # ── Entrar desde la central sin contraseña ──
 # La central firma un pase con la misma CENTRAL_API_CLAVE: vale 60 segundos y una
-# sola vez. Se entra como el usuario "central.dueno" (dueño del SaaS, sin
-# contraseña: no se puede usar en la pantalla de ingreso).
+# sola vez. Sin cliente ("c"), se entra a /plataforma/ como el usuario
+# "central.dueno" (dueño del SaaS, sin contraseña: no se puede usar en la
+# pantalla de ingreso). Con {"c": <junta>, "u": <administrador opcional>} se
+# entra a esa junta como su administrador, para ayudarla.
 SAL_ENTRAR = 'central-entrar'
 USUARIO_CENTRAL = 'central.dueno'
 PASE_SEGUNDOS = 60
@@ -229,5 +231,20 @@ def entrar(request):
     # cache.add solo guarda si no existía: el mismo pase no sirve dos veces.
     if len(numero) < 16 or not cache.add(f'central-pase:{numero}', 1, PASE_SEGUNDOS * 2):
         return HttpResponseForbidden('Ese pase ya se usó. Vuelve a entrar desde la central.')
-    login(request, _usuario_central(), backend='django.contrib.auth.backends.ModelBackend')
-    return redirect('plataforma')
+    if not pase.get('c'):
+        login(request, _usuario_central(), backend='django.contrib.auth.backends.ModelBackend')
+        return redirect('plataforma')
+
+    # Pase para un cliente: se entra a esa junta COMO su administrador (para ayudarla si pasa algo).
+    from .views_web import redirect_por_rol
+    junta = Junta.objects.filter(slug=str(pase['c'])).first()
+    if junta is None:
+        return HttpResponseForbidden('Esa junta ya no existe en el Sistema de Agua.')
+    if not junta.activa:
+        return HttpResponseForbidden('Esa junta está suspendida: actívala primero desde la central.')
+    admins = _administradores(junta)
+    usuario = admins.filter(username=str(pase['u'])).first() if pase.get('u') else admins.first()
+    if usuario is None:
+        return HttpResponseForbidden('Esa junta no tiene un administrador activo con quien entrar.')
+    login(request, usuario, backend='django.contrib.auth.backends.ModelBackend')
+    return redirect(redirect_por_rol(usuario))
