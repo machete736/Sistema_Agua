@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 
 from django.db.models import Q, Sum, Count
 from django.utils.dateparse import parse_date
-from django.http import JsonResponse, HttpResponse
+from django.http import Http404, JsonResponse, HttpResponse
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash, get_user_model
 from django.contrib.auth.decorators import login_required
@@ -21,7 +21,8 @@ from django.db import transaction
 from django.utils import timezone
 from datetime import datetime
 from .ticket import Ticket, bs, monto_a_literal
-from .models import Socio, Medidor, Tarifa, Lectura, Cobro, Pago, QRGenerico, Afiliacion, Bitacora, CategoriaEgreso, Egreso, CategoriaIngreso, IngresoExtra, registrar_bitacora
+from .models import Socio, Medidor, Tarifa, Lectura, Cobro, Pago, QRGenerico, QRBanco, Afiliacion, Bitacora, CategoriaEgreso, Egreso, CategoriaIngreso, IngresoExtra, registrar_bitacora, Junta, FUNCIONES_JUNTA
+from .models import Asistencia, CambioMedidor, EventoAsistencia, MultaAsistencia
 from django.core.paginator import Paginator
 
 
@@ -96,6 +97,13 @@ def rol_requerido(roles_permitidos):
             if not request.user.is_authenticated:
                 return redirect('login')
 
+            # Dueño del SaaS: entra a las pantallas de una junta solo después
+            # de elegirla en /plataforma/, y ahí trabaja como administrador.
+            if getattr(request.user, 'es_dueno_saas', False):
+                if getattr(request, 'junta', None) is None:
+                    return redirect('plataforma')
+                return view_func(request, *args, **kwargs)
+
             if not hasattr(request.user, 'rol'):
                 messages.error(request, 'Tu usuario no tiene un rol asignado.')
                 return redirect('login')
@@ -123,17 +131,54 @@ def es_admin_tesorero_o_lector(view_func):
     return rol_requerido(['ADMIN', 'admin', 'LECTOR', 'lector'])(view_func)
 
 
+def requiere(funcion):
+    """
+    Exige que la junta tenga activada una función (ver FUNCIONES_JUNTA en
+    models.py; las activa el dueño del SaaS). Va debajo del decorador de rol.
+    """
+    def decorador(view_func):
+        @wraps(view_func)
+        def wrapper(request, *args, **kwargs):
+            junta = getattr(request, 'junta', None)
+            if junta is not None and not junta.tiene(funcion):
+                mensaje = (f'Tu junta no tiene activado: {FUNCIONES_JUNTA[funcion]}. '
+                           'Comunícate con el proveedor del sistema para activarlo.')
+                if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
+                    return JsonResponse({'exitoso': False, 'error': mensaje}, status=403)
+                messages.warning(request, mensaje)
+                return redirect(redirect_por_rol(request.user))
+            return view_func(request, *args, **kwargs)
+        return wrapper
+    return decorador
+
+
+
+
 # =============================================================
 # LOGIN / LOGOUT
 # =============================================================
 def redirect_por_rol(usuario):
+    if getattr(usuario, 'es_dueno_saas', False):
+        return 'plataforma'
     rol = getattr(usuario, 'rol', '').lower()
     if rol == 'lector':
         return 'lector_inicio'
     return 'dashboard'  # admin y tesorero
-def login_view(request):
+
+
+def login_view(request, slug=None):
+    """
+    Ingreso al panel. /login/ sirve para todas las juntas (el usuario ya dice
+    de qué junta es); /<dirección>/ muestra el nombre y el logo de esa junta.
+    """
+    junta_pagina = None
+    if slug:
+        junta_pagina = Junta.objects.filter(slug=slug).first()
+        if junta_pagina is None:
+            raise Http404('No existe una junta con esa dirección.')
+
     if request.user.is_authenticated:
-        if request.user.rol == 'socio':
+        if request.user.rol == 'socio' and not request.user.es_dueno_saas:
             logout(request)
             messages.error(request, 'Los socios deben ingresar desde la aplicación móvil.')
             return redirect('login')
@@ -144,20 +189,40 @@ def login_view(request):
     if request.method == 'POST' and form.is_valid():
         usuario = form.get_user()
 
+        if usuario.es_dueno_saas:
+            login(request, usuario)
+            return redirect('plataforma')
+
         if usuario.rol == 'socio':
             messages.error(request, 'Los socios deben ingresar desde la aplicación móvil.')
-            return redirect('login')
+            return redirect(request.path)
+
+        if junta_pagina is not None and usuario.junta_id != junta_pagina.pk:
+            messages.error(request, 'Usuario o contraseña incorrectos para esta junta.')
+            return redirect(request.path)
+
+        if usuario.junta_id and not usuario.junta.activa:
+            messages.error(request, 'El servicio de tu junta está suspendido. '
+                                    'Comunícate con el proveedor del sistema.')
+            return redirect(request.path)
 
         login(request, usuario)
         next_url = request.GET.get('next')
+        if not (next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()})):
+            next_url = None
         return redirect(next_url or redirect_por_rol(usuario))
 
-    return render(request, 'login.html', {'form': form})
+    return render(request, 'login.html', {'form': form, 'junta_pagina': junta_pagina})
 
 
 @login_required
 def logout_view(request):
+    # Vuelve a la página de ingreso de su junta (con su nombre y logo).
+    junta = getattr(request, 'junta', None)
+    es_dueno = request.user.es_dueno_saas
     logout(request)
+    if junta is not None and not es_dueno:
+        return redirect('login_junta', slug=junta.slug)
     return redirect('login')
 
 # =============================================================
@@ -652,9 +717,12 @@ def socio_crear_usuario_movil(request, pk):
         messages.error(request, 'El socio no tiene CI registrado. No se puede crear usuario móvil.')
         return redirect('socio_detalle', pk=socio.pk)
 
-    username = socio.ci.strip()
+    # En las juntas nuevas el usuario es "<junta>.<CI>" (el mismo CI puede
+    # estar en otra junta); en Paraíso sigue siendo el CI solo.
+    junta = request.junta or socio.junta
+    username = junta.usuario_socio(socio.ci)
 
-    if Usuario.objects.filter(username=username).exists():
+    if Usuario.todos.filter(username=username).exists():
         messages.error(
             request,
             f'Ya existe un usuario con el nombre "{username}". Revisa usuarios antes de continuar.'
@@ -671,8 +739,9 @@ def socio_crear_usuario_movil(request, pk):
     if request.method == 'POST':
         usuario = Usuario.objects.create_user(
             username=username,
-            password=username,
+            password=socio.ci.strip(),
             first_name=socio.nombre_completo,
+            junta=junta,
         )
 
         usuario.rol = 'socio'
@@ -691,7 +760,8 @@ def socio_crear_usuario_movil(request, pk):
 
         messages.success(
             request,
-            f'Usuario móvil creado correctamente. Usuario: {username} | Contraseña temporal: {username}'
+            f'Usuario móvil creado correctamente. En la app entra con su CI: {socio.ci.strip()} '
+            f'| Contraseña temporal: {socio.ci.strip()}'
         )
         return redirect('socio_detalle', pk=socio.pk)
 
@@ -865,6 +935,7 @@ def medidor_editar(request, pk):
             medidor.manzano = manzano or None
             medidor.parcela = parcela or None
             medidor.estado = estado
+            medidor.cambiado_por = request.user  # por si cambió el número (CambioMedidor)
             medidor.save()
             medidor.co_titulares.set(co_titulares_ids)
 
@@ -1649,6 +1720,7 @@ def llamar_ocr_space(foto_bytes):
 
 @login_required
 @es_admin_tesorero_o_lector
+@requiere('ocr_lecturas')
 def lectura_ocr_detectar(request):
     if request.method != 'POST':
         return JsonResponse({'exitoso': False, 'error': 'Método no permitido.'})
@@ -2232,8 +2304,8 @@ def _ticket_cobro(cobro, pagos, total_pagado, saldo, ahora):
     lectura = cobro.lectura
     medidor = lectura.medidor
     t = Ticket()
-    t.centro('COMITÉ DE AGUA POTABLE', negrita=True)
-    t.centro('Junta Vecinal "Paraíso"')
+    t.centro(cobro.junta.nombre_comite.upper(), negrita=True)
+    t.centro(cobro.junta.nombre)
     t.raya('=')
     t.centro('COMPROBANTE DE COBRO')
     t.centro(f'N° {cobro.numero_recibo or 0:04d}', negrita=True, grande=True)
@@ -2282,7 +2354,7 @@ def _ticket_cobro(cobro, pagos, total_pagado, saldo, ahora):
     t.raya('=')
     t.centro('Conserve este comprobante como constancia.')
     t.centro('Sistema de Agua Potable')
-    t.centro('Junta Vecinal "Paraíso"')
+    t.centro(cobro.junta.nombre)
     return t
 
 
@@ -2479,8 +2551,9 @@ def usuario_crear(request):
             messages.error(request, 'La contraseña es obligatoria.')
         elif not rol:
             messages.error(request, 'Debe seleccionar un rol.')
-        elif Usuario.objects.filter(username=username).exists():
-            messages.error(request, 'Ya existe un usuario con ese nombre.')
+        # El nombre de usuario es único en TODO el sistema (todas las juntas).
+        elif Usuario.todos.filter(username__iexact=username).exists():
+            messages.error(request, 'Ya existe un usuario con ese nombre (puede ser de otra junta); elige otro.')
         elif ci and Usuario.objects.filter(ci=ci).exists():
             messages.error(request, 'Ya existe un usuario con ese CI.')
         else:
@@ -3107,12 +3180,14 @@ def reporte_afiliaciones(request):
 
 @login_required
 @es_admin_o_tesorero
+@requiere('qr_manual')
 def qrs_lista(request):
     qrs = QRGenerico.objects.all().order_by('monto')
     return render(request, 'qrs/lista.html', {'qrs': qrs})
 
 @login_required
 @es_admin_o_tesorero
+@requiere('qr_manual')
 def qr_crear(request):
     if request.method == 'POST':
         monto = request.POST.get('monto', '').strip()
@@ -3147,6 +3222,7 @@ def qr_crear(request):
 
 @login_required
 @es_admin_o_tesorero
+@requiere('qr_manual')
 def qr_editar(request, pk):
     qr = get_object_or_404(QRGenerico, pk=pk)
 
@@ -3181,6 +3257,7 @@ def qr_editar(request, pk):
 
 @login_required
 @es_admin_o_tesorero
+@requiere('qr_manual')
 def qr_eliminar(request, pk):
     qr = get_object_or_404(QRGenerico, pk=pk)
     if request.method == 'POST':
@@ -3217,6 +3294,10 @@ def backup_vista(request):
         'ingresos_extra': IngresoExtra.objects.count(),
         'total_ingresos_extra': IngresoExtra.objects.filter(anulado=False).aggregate(t=Sum('monto'))['t'] or Decimal('0.00'),
         'total_recaudado': Pago.objects.filter(estado='Aprobado').aggregate(t=Sum('monto_pagado'))['t'] or Decimal('0.00'),
+        # Lo nuevo del SaaS (solo se muestra si la junta lo usa)
+        'qrs_banco_pagados': QRBanco.objects.filter(estado=QRBanco.PAGADO).count(),
+        'eventos_asistencia': EventoAsistencia.objects.count(),
+        'multas_asistencia': MultaAsistencia.objects.exclude(estado='anulada').count(),
         'ahora': timezone.now(),
     }
     return render(request, 'backup/index.html', stats)
@@ -3327,7 +3408,7 @@ def backup_excel(request):
 
     # 5. Cobros
     ws = wb.create_sheet("Cobros")
-    encabezado(ws, ['N° Recibo', 'Socio', 'CI', 'Medidor', 'Periodo', 'Fecha Emisión', 'Importe Consumo', 'Recargo Atraso', 'Reconexión', 'Limpieza Tanque', 'Instalación Clandestina', 'Multa Alteración', 'Falta Asamblea', 'Otros', 'Monto Total', 'Estado'])
+    encabezado(ws, ['N° Recibo', 'Socio', 'CI', 'Medidor', 'Periodo', 'Fecha Emisión', 'Importe Consumo', 'Recargo Atraso', 'Reconexión', 'Limpieza Tanque', 'Instalación Clandestina', 'Multa Alteración', 'Falta Asamblea', 'Otros', 'Monto Total', 'Estado', 'Multas Asistencia'])
     for i, c in enumerate(Cobro.objects.select_related('socio', 'lectura', 'lectura__medidor').all().order_by('numero_recibo'), 2):
         ws.append([
             c.numero_recibo, c.socio.nombre_completo, c.socio.ci,
@@ -3337,7 +3418,7 @@ def backup_excel(request):
             float(c.reconexion), float(c.limpieza_tanque),
             float(c.instalacion_clandestina), float(c.multa_alteracion),
             float(c.falta_asamblea), float(c.otros),
-            float(c.monto_total), c.estado_pago
+            float(c.monto_total), c.estado_pago, float(c.multas_asistencia)
         ])
         estilo_fila(ws, i, gris if i % 2 == 0 else None)
     autoajustar(ws)
@@ -3399,6 +3480,68 @@ def backup_excel(request):
         estilo_fila(ws, i, gris if i % 2 == 0 else None)
     autoajustar(ws)
 
+    # 9b. QR del banco (juntas que cobran con banco). Solo es respaldo de
+    # consulta: los datos del banco (usuario, contraseña...) nunca se exportan.
+    ws = wb.create_sheet("QRs Banco")
+    encabezado(ws, ['ID', 'N° Recibo', 'Socio', 'Monto (Bs)', 'Estado', 'Generado', 'Confirmado',
+                    'Pagó', 'Documento', 'Monto pagado (Bs)', 'Transacción', 'Duplicado'], verde)
+    for i, q in enumerate(QRBanco.objects.select_related('recibo__socio').order_by('creado'), 2):
+        ws.append([
+            q.pk, q.recibo.numero_recibo, q.recibo.socio.nombre_completo, float(q.monto),
+            q.get_estado_display(), timezone.localtime(q.creado).strftime('%d/%m/%Y %H:%M'),
+            timezone.localtime(q.confirmado_en).strftime('%d/%m/%Y %H:%M') if q.confirmado_en else '',
+            q.pagador, q.documento_pagador,
+            float(q.monto_pagado) if q.monto_pagado is not None else '', q.transaccion,
+            'Sí' if q.duplicado else 'No',
+        ])
+        estilo_fila(ws, i, gris if i % 2 == 0 else None)
+    autoajustar(ws)
+
+    # 9c. Control de asistencia (juntas que lo tienen activado)
+    if request.junta and request.junta.asistencia:
+        ws = wb.create_sheet("Eventos Asistencia")
+        encabezado(ws, ['ID', 'Tipo', 'Título', 'Fecha', 'Inicio', 'Fin', 'Lugar', 'Tolerancia (min)',
+                        'Multa falta (Bs)', 'Multa atraso (Bs)', 'Multas', 'Estado'], verde)
+        for i, e in enumerate(EventoAsistencia.objects.order_by('fecha', 'hora_inicio'), 2):
+            ws.append([e.pk, e.get_tipo_display(), e.titulo, e.fecha.strftime('%d/%m/%Y'),
+                       e.hora_inicio.strftime('%H:%M'), e.hora_fin.strftime('%H:%M') if e.hora_fin else '',
+                       e.lugar, e.tolerancia, float(e.multa_falta), float(e.multa_atraso),
+                       e.get_multas_en_display(), e.get_estado_display()])
+            estilo_fila(ws, i, gris if i % 2 == 0 else None)
+        autoajustar(ws)
+
+        ws = wb.create_sheet("Asistencias")
+        encabezado(ws, ['Evento', 'Fecha', 'Socio', 'CI', 'Entrada', 'Salida', 'Estado', 'Marcado a mano', 'Observación'], verde)
+        hora = lambda d: timezone.localtime(d).strftime('%H:%M') if d else ''
+        for i, a in enumerate(Asistencia.objects.select_related('evento', 'socio')
+                              .order_by('evento__fecha', 'evento_id', 'socio__nombre_completo'), 2):
+            ws.append([a.evento.titulo, a.evento.fecha.strftime('%d/%m/%Y'), a.socio.nombre_completo, a.socio.ci,
+                       hora(a.entrada), hora(a.salida), a.get_estado_display(),
+                       'Sí' if a.manual else 'No', a.observacion])
+            estilo_fila(ws, i, gris if i % 2 == 0 else None)
+        autoajustar(ws)
+
+        ws = wb.create_sheet("Multas Asistencia")
+        encabezado(ws, ['ID', 'Socio', 'CI', 'Evento', 'Fecha evento', 'Motivo', 'Monto (Bs)', 'Se cobra',
+                        'Estado', 'N° Recibo', 'Pagada', 'Método de pago', 'Motivo anulación'], verde)
+        for i, m in enumerate(MultaAsistencia.objects.select_related('socio', 'evento', 'recibo').order_by('creado'), 2):
+            ws.append([m.pk, m.socio.nombre_completo, m.socio.ci, m.evento.titulo, m.evento.fecha.strftime('%d/%m/%Y'),
+                       m.get_motivo_display(), float(m.monto), m.get_destino_display(), m.get_estado_display(),
+                       m.recibo.numero_recibo if m.recibo else '',
+                       timezone.localtime(m.pagada_en).strftime('%d/%m/%Y %H:%M') if m.pagada_en else '',
+                       m.metodo_pago, m.motivo_anulacion])
+            estilo_fila(ws, i, gris if i % 2 == 0 else None)
+        autoajustar(ws)
+
+    # 9d. Historial de cambios de medidor (hoja nueva al final del grupo).
+    ws = wb.create_sheet("Cambios de Medidor")
+    encabezado(ws, ['Fecha', 'Titular (CI)', 'Número anterior', 'Número nuevo', 'Registrado por'])
+    for i, c in enumerate(CambioMedidor.objects.select_related('medidor__socio', 'registrado_por').order_by('fecha'), 2):
+        ws.append([timezone.localtime(c.fecha).strftime('%d/%m/%Y %H:%M'), c.medidor.socio.ci,
+                   c.numero_anterior, c.numero_nuevo, c.registrado_por.username if c.registrado_por else ''])
+        estilo_fila(ws, i, gris if i % 2 == 0 else None)
+    autoajustar(ws)
+
     # 10. Categorías de egreso
     ws = wb.create_sheet("Categorias Egreso")
     encabezado(ws, ['ID', 'Nombre', 'Activa'])
@@ -3450,7 +3593,7 @@ def backup_excel(request):
 
     ws_resumen['A1'] = 'BACKUP DEL SISTEMA DE AGUA POTABLE'
     ws_resumen['A1'].font = Font(bold=True, size=14, color="0D4F7C")
-    ws_resumen['A2'] = 'Junta Vecinal "Paraíso"'
+    ws_resumen['A2'] = request.junta.encabezado if request.junta else ''
     ws_resumen['A2'].font = Font(size=11, color="555555")
     ws_resumen['A3'] = f'Generado el: {timezone.now().strftime("%d/%m/%Y %H:%M:%S")}'
     ws_resumen['A3'].font = Font(size=10, color="888888")
@@ -3478,6 +3621,10 @@ def backup_excel(request):
                                      + total_extras_backup - total_egresos_backup)),
         ('Total Usuarios del Sistema', UsuarioModel.objects.count()),
         ('Total QRs Genéricos', QRGenerico.objects.count()),
+        ('QR del banco pagados', QRBanco.objects.filter(estado=QRBanco.PAGADO).count()),
+        ('Eventos de asistencia', EventoAsistencia.objects.count()),
+        ('Multas de asistencia sin cobrar (Bs)', float(MultaAsistencia.objects.filter(estado='pendiente')
+                                                       .aggregate(t=Sum('monto'))['t'] or 0)),
     ]
 
     for idx, (label, valor) in enumerate(datos_resumen, 7):
@@ -3496,6 +3643,23 @@ def backup_excel(request):
 
     fecha_str = timezone.now().strftime('%Y%m%d_%H%M')
     nombre_archivo = f'backup_sistema_agua_{fecha_str}.xlsx'
+
+    # Con fotos: un .zip con este mismo Excel y las fotos de la junta (respaldo_fotos.py).
+    if request.POST.get('incluir_fotos'):
+        from django.http import FileResponse
+        from .respaldo_fotos import armar_zip
+        archivo, incluidas, faltan = armar_zip(wb, nombre_archivo, getattr(request, 'junta', None))
+        nombre_zip = f'backup_sistema_agua_{fecha_str}_con_fotos.zip'
+        registrar_bitacora(
+            accion=Bitacora.ACCION_EXPORTAR,
+            modelo='Backup Sistema',
+            objeto_repr=nombre_zip,
+            detalles=(f'Backup completo con {incluidas} fotos generado por '
+                      f'{request.user.get_full_name() or request.user.username}.'
+                      + (f' {faltan} fotos ya no estaban en el servidor.' if faltan else '')),
+            usuario=request.user,
+        )
+        return FileResponse(archivo, as_attachment=True, filename=nombre_zip, content_type='application/zip')
 
     registrar_bitacora(
         accion=Bitacora.ACCION_EXPORTAR,

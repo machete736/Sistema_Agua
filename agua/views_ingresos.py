@@ -215,8 +215,8 @@ def ingreso_extra_anular(request, pk):
 
 def _ticket_ingreso(ingreso):
     t = Ticket()
-    t.centro('COMITÉ DE AGUA POTABLE', negrita=True)
-    t.centro('Junta Vecinal "Paraíso"')
+    t.centro(ingreso.junta.nombre_comite.upper(), negrita=True)
+    t.centro(ingreso.junta.nombre)
     t.raya('=')
     t.centro('COMPROBANTE DE INGRESO')
     t.centro(f'N° {ingreso.pk:04d}', negrita=True, grande=True)
@@ -241,7 +241,7 @@ def _ticket_ingreso(ingreso):
     t.fila('Impreso:', timezone.localtime().strftime('%d/%m/%Y %H:%M'))
     t.raya()
     t.centro('Sistema de Agua Potable')
-    t.centro('Junta Vecinal "Paraíso"')
+    t.centro(ingreso.junta.nombre)
     return t
 
 

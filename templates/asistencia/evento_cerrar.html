@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+
+{% block title %}Cerrar evento{% endblock %}
+{% block page_title %}Cerrar: {{ evento.titulo }}{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_evento' evento.pk %}">Evento</a></li>
+  <li class="breadcrumb-item active">Cerrar</li>
+{% endblock %}
+
+{% block content %}
+<form method="post">
+  {% csrf_token %}
+  {% if sin_salida %}
+  <div class="card card-outline card-warning">
+    <div class="card-header"><h3 class="card-title">Entraron pero no marcaron salida ({{ sin_salida|length }})</h3></div>
+    <div class="card-body p-0 table-responsive">
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Socio</th><th>Entrada</th><th>¿Cuenta su asistencia?</th></tr></thead>
+        <tbody>
+          {% for a in sin_salida %}
+          <tr>
+            <td>{{ a.socio.nombre_completo }}</td>
+            <td>{{ a.entrada|time:"H:i" }}</td>
+            <td>
+              <div class="custom-control custom-radio custom-control-inline">
+                <input type="radio" class="custom-control-input" id="c{{ a.pk }}" name="sin_salida_{{ a.pk }}" value="cuenta" checked>
+                <label class="custom-control-label" for="c{{ a.pk }}">Sí, cuenta</label>
+              </div>
+              <div class="custom-control custom-radio custom-control-inline">
+                <input type="radio" class="custom-control-input" id="f{{ a.pk }}" name="sin_salida_{{ a.pk }}" value="falta">
+                <label class="custom-control-label" for="f{{ a.pk }}">No, es falta</label>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-body">
+      <p>Al cerrar:</p>
+      <ul>
+        <li><strong>{{ faltan }}</strong> socio(s) que no marcaron nada quedan con <strong>falta</strong>{% if evento.multa_falta %} (multa Bs {{ evento.multa_falta }}){% endif %}.</li>
+        <li>Los que llegaron con atraso{% if evento.multa_atraso %} pagan Bs {{ evento.multa_atraso }}{% else %} no tienen multa{% endif %}.</li>
+        <li>Las multas {{ evento.get_multas_en_display|lower }}.</li>
+        <li>Después ya no se puede escanear. Sí se puede justificar a alguien (se le anula la multa).</li>
+      </ul>
+      <button class="btn btn-danger" onclick="return confirm('¿Cerrar el evento y crear las multas?');"><i class="fas fa-lock mr-1"></i> Cerrar evento</button>
+      <a href="{% url 'asistencia_evento' evento.pk %}" class="btn btn-secondary">Volver</a>
+    </div>
+  </div>
+</form>
+{% endblock %}

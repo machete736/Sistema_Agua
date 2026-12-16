@@ -112,10 +112,22 @@
           <span><i class="fas fa-coins mr-2 text-muted"></i> Total egresos</span>
           <span class="num">Bs {{ total_egresos|floatformat:2 }}</span>
         </div>
+        {% if junta.cobro_qr == 'banco' or qrs_banco_pagados %}
         <div class="stat-item">
-          
-          <span class="num">{{ transacciones_qr }}</span>
+          <span><i class="fas fa-university mr-2 text-muted"></i> Pagos con QR del banco</span>
+          <span class="num">{{ qrs_banco_pagados }}</span>
         </div>
+        {% endif %}
+        {% if junta.asistencia or eventos_asistencia %}
+        <div class="stat-item">
+          <span><i class="fas fa-user-check mr-2 text-muted"></i> Reuniones y trabajos (asistencia)</span>
+          <span class="num">{{ eventos_asistencia }}</span>
+        </div>
+        <div class="stat-item">
+          <span><i class="fas fa-gavel mr-2 text-muted"></i> Multas de asistencia</span>
+          <span class="num">{{ multas_asistencia }}</span>
+        </div>
+        {% endif %}
       </div>
     </div>
 
@@ -174,6 +186,11 @@
           <div class="form-group">
             <label class="font-weight-bold">Tu contraseña actual:</label>
             <input type="password" name="password_confirmacion" class="form-control" required placeholder="Contraseña...">
+          </div>
+          <div class="custom-control custom-checkbox">
+            <input type="checkbox" class="custom-control-input" id="incluir_fotos" name="incluir_fotos" value="1" checked>
+            <label class="custom-control-label font-weight-bold" for="incluir_fotos">Incluir las fotos</label>
+            <div class="small text-muted">Comprobantes, lecturas, QRs, egresos y fotos de socios. Se descarga un archivo .zip con el Excel y una carpeta <code>fotos</code>; puede tardar un poco más.</div>
           </div>
         </div>
         <div class="modal-footer">

@@ -91,3 +91,23 @@ class TransaccionQRBNBAdmin(admin.ModelAdmin):
     list_filter = (
         'estado',
     )    
+
+# =============================================================
+# SAAS: el admin de Django muestra los datos de TODAS las juntas,
+# así que solo puede entrar el dueño del sistema (superusuario sin
+# junta). Un administrador de una junta, aunque sea superusuario,
+# trabaja solo desde el panel de su junta.
+# =============================================================
+from .models import BancoJunta, Junta, QRBanco  # noqa: E402
+
+admin.site.register(Junta)
+admin.site.register(QRBanco)
+
+
+@admin.register(BancoJunta)
+class BancoJuntaAdmin(admin.ModelAdmin):
+    # Los datos secretos se cargan desde la plataforma (van cifrados).
+    list_display = ('junta', 'banco', 'usuario', 'probado_en')
+    readonly_fields = ('usuario', 'url', 'probado_en', 'ultimo_error')
+admin.site.has_permission = lambda request: (
+    request.user.is_active and getattr(request.user, 'es_dueno_saas', False))

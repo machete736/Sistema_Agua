@@ -1,0 +1,50 @@
+{% extends 'base.html' %}
+
+{% block title %}Ajustes de asistencia{% endblock %}
+{% block page_title %}Ajustes de asistencia{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item active">Ajustes</li>
+{% endblock %}
+
+{% block content %}
+{% include 'asistencia/_menu.html' %}
+<div class="row">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-body">
+        <p class="text-muted">Estos valores se ponen solos al crear cada evento. En cada evento se pueden cambiar (por ejemplo, una asamblea importante con multa más alta).</p>
+        <form method="post">
+          {% csrf_token %}
+          <div class="row">
+            <div class="form-group col-md-4">
+              <label for="asis_tolerancia">Tolerancia (minutos)</label>
+              <input type="number" id="asis_tolerancia" name="asis_tolerancia" class="form-control" min="0" value="{{ junta.asis_tolerancia }}">
+            </div>
+            <div class="form-group col-md-4">
+              <label for="asis_multa_falta">Multa por falta (Bs)</label>
+              <input type="number" id="asis_multa_falta" name="asis_multa_falta" class="form-control" min="0" step="0.01" value="{{ junta.asis_multa_falta }}">
+            </div>
+            <div class="form-group col-md-4">
+              <label for="asis_multa_atraso">Multa por atraso (Bs)</label>
+              <input type="number" id="asis_multa_atraso" name="asis_multa_atraso" class="form-control" min="0" step="0.01" value="{{ junta.asis_multa_atraso }}">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>¿Cómo se cobran las multas?</label>
+            {% for valor, texto in multas_en %}
+            <div class="custom-control custom-radio">
+              <input type="radio" id="asis_{{ valor }}" name="asis_multas_en" value="{{ valor }}" class="custom-control-input" {% if junta.asis_multas_en == valor %}checked{% endif %}>
+              <label class="custom-control-label" for="asis_{{ valor }}">{{ texto }}</label>
+            </div>
+            {% endfor %}
+            <small class="text-muted">"Aparte": el socio la paga en oficina y queda como ingreso extra "Multas de asistencia".</small>
+          </div>
+          <button class="btn btn-success"><i class="fas fa-save mr-1"></i> Guardar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

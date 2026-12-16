@@ -1,0 +1,143 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ evento.titulo }}{% endblock %}
+{% block page_title %}{{ evento.titulo }}{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item active">Evento</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  .foto-mini { width: 36px; height: 36px; object-fit: cover; border-radius: 50%; }
+  @media print { .no-print, .main-sidebar, .main-header, .content-header, .main-footer { display: none !important; } .content-wrapper { margin: 0 !important; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-body">
+    <div class="d-flex flex-wrap align-items-start">
+      <div class="mr-4 mb-2">
+        <div><strong>{{ evento.get_tipo_display }}</strong> · {{ evento.fecha|date:"l d/m/Y" }}, {{ evento.hora_inicio|time:"H:i" }}{% if evento.hora_fin %} a {{ evento.hora_fin|time:"H:i" }}{% endif %}</div>
+        {% if evento.lugar %}<div class="text-muted">{{ evento.lugar }}</div>{% endif %}
+        <div class="small text-muted mt-1">
+          Tolerancia {{ evento.tolerancia }} min (sin atraso hasta las {{ evento.limite_atraso|time:"H:i" }}) ·
+          Falta Bs {{ evento.multa_falta }} · Atraso Bs {{ evento.multa_atraso }} ·
+          Multas: {{ evento.get_multas_en_display|lower }}
+        </div>
+      </div>
+      <div class="ml-auto no-print">
+        {% if evento.abierto %}
+          <a href="{% url 'asistencia_escanear' evento.pk %}" class="btn btn-primary mb-1"><i class="fas fa-qrcode mr-1"></i> Escanear</a>
+          <a href="{% url 'asistencia_evento_editar' evento.pk %}" class="btn btn-outline-secondary mb-1"><i class="fas fa-edit"></i></a>
+          <a href="{% url 'asistencia_cerrar' evento.pk %}" class="btn btn-danger mb-1"><i class="fas fa-lock mr-1"></i> Cerrar evento</a>
+        {% else %}
+          <span class="badge badge-secondary p-2">Cerrado el {{ evento.cerrado_en|date:"d/m/Y H:i" }}</span>
+        {% endif %}
+        <button onclick="window.print()" class="btn btn-outline-dark mb-1"><i class="fas fa-print"></i></button>
+      </div>
+    </div>
+
+    <div class="row text-center mt-3">
+      <div class="col"><div class="h4 mb-0 text-success">{{ conteo.presente }}</div><small>Presentes</small></div>
+      <div class="col"><div class="h4 mb-0 text-warning">{{ conteo.atraso }}</div><small>Con atraso</small></div>
+      <div class="col"><div class="h4 mb-0 text-info">{{ conteo.justificado }}</div><small>Justificados</small></div>
+      {% if evento.abierto %}
+      <div class="col"><div class="h4 mb-0 text-muted">{{ sin_marcar }}</div><small>Sin marcar</small></div>
+      <div class="col"><div class="h4 mb-0">{{ sin_salida }}</div><small>Sin salida</small></div>
+      {% else %}
+      <div class="col"><div class="h4 mb-0 text-danger">{{ conteo.falta }}</div><small>Faltas</small></div>
+      <div class="col"><div class="h4 mb-0">Bs {{ multas_total }}</div><small>Multas</small></div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card no-print">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-user-clock mr-1"></i> Justificar a un socio (avisó que no puede venir)</h3></div>
+  <div class="card-body">
+    <input type="text" id="buscar" class="form-control" placeholder="Escribe nombre, CI o código…" autocomplete="off">
+    <div id="resultados" class="list-group mt-2"></div>
+    <form method="post" action="{% url 'asistencia_justificar' evento.pk %}" id="form-justificar" class="d-none">
+      {% csrf_token %}<input type="hidden" name="socio"><input type="hidden" name="motivo">
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-sm table-hover mb-0">
+      <thead><tr><th></th><th>Socio</th><th>Entrada</th><th>Salida</th><th>Estado</th><th>Multa</th><th class="no-print"></th></tr></thead>
+      <tbody>
+        {% for a in asistencias %}
+        <tr>
+          <td>{% if a.socio.foto %}<img src="{{ a.socio.foto.url }}" class="foto-mini">{% endif %}</td>
+          <td>{{ a.socio.nombre_completo }}<br><small class="text-muted">CI {{ a.socio.ci }}</small></td>
+          <td>{% if a.entrada %}{{ a.entrada|time:"H:i" }}{% if a.manual %} <small class="text-muted" title="Marcado a mano">(a mano)</small>{% endif %}{% else %}—{% endif %}</td>
+          <td>{% if a.salida %}{{ a.salida|time:"H:i" }}{% else %}—{% endif %}</td>
+          <td>
+            {% if a.estado == 'presente' %}<span class="badge badge-success">Presente</span>
+            {% elif a.estado == 'atraso' %}<span class="badge badge-warning">Atraso</span>
+            {% elif a.estado == 'justificado' %}<span class="badge badge-info">Justificado</span>
+            {% else %}<span class="badge badge-danger">Falta</span>{% endif %}
+            {% if a.observacion %}<br><small class="text-muted">{{ a.observacion }}</small>{% endif %}
+          </td>
+          <td>{% if a.multa %}Bs {{ a.multa.monto }} <small class="text-muted">({{ a.multa.get_estado_display|lower }})</small>{% else %}—{% endif %}</td>
+          <td class="text-right text-nowrap no-print">
+            {% if evento.abierto %}
+              <form method="post" action="{% url 'asistencia_quitar' evento.pk a.pk %}" class="d-inline" onsubmit="return confirm('¿Quitar esta marca? (si fue un error)');">
+                {% csrf_token %}<button class="btn btn-xs btn-outline-danger" title="Quitar"><i class="fas fa-times"></i></button>
+              </form>
+            {% elif a.estado == 'falta' or a.estado == 'atraso' %}
+              <button class="btn btn-xs btn-outline-info" onclick="justificar('{{ a.socio.pk }}', '{{ a.socio.nombre_completo|escapejs }}')">Justificar</button>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Nadie marcado todavía.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function justificar(id, nombre) {
+  var motivo = prompt('¿Por qué se justifica a ' + nombre + '? (ej.: enfermo, de viaje)');
+  if (motivo === null) return;
+  var f = document.getElementById('form-justificar');
+  f.socio.value = id; f.motivo.value = motivo || 'Justificado'; f.submit();
+}
+(function () {
+  var input = document.getElementById('buscar'), lista = document.getElementById('resultados'), espera;
+  var nombres = {presente: 'Presente', atraso: 'Atraso', justificado: 'Justificado', falta: 'Falta'};
+  input.addEventListener('input', function () {
+    clearTimeout(espera);
+    espera = setTimeout(function () {
+      if (input.value.trim().length < 2) { lista.innerHTML = ''; return; }
+      fetch('{% url "asistencia_buscar" evento.pk %}?q=' + encodeURIComponent(input.value.trim()))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          lista.innerHTML = '';
+          d.socios.forEach(function (s) {
+            var item = document.createElement('div');
+            item.className = 'list-group-item d-flex align-items-center';
+            var texto = document.createElement('div');
+            texto.textContent = s.nombre + ' — CI ' + s.ci + (s.estado ? ' (' + nombres[s.estado] + ')' : '');
+            var boton = document.createElement('button');
+            boton.className = 'btn btn-sm btn-info ml-auto';
+            boton.textContent = 'Justificar';
+            boton.onclick = function () { justificar(s.id, s.nombre); };
+            item.appendChild(texto); item.appendChild(boton); lista.appendChild(item);
+          });
+          if (!d.socios.length) lista.innerHTML = '<div class="list-group-item text-muted">No se encontró.</div>';
+        });
+    }, 300);
+  });
+})();
+</script>
+{% endblock %}

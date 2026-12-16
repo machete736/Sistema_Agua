@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+
+{% block title %}Multas de asistencia{% endblock %}
+{% block page_title %}Multas de asistencia{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item active">Multas</li>
+{% endblock %}
+
+{% block content %}
+{% include 'asistencia/_menu.html' %}
+{% if duplicados %}
+<div class="alert alert-danger">
+  <strong>Pagos con banco duplicados:</strong> el banco cobró estas multas, pero ya estaban pagadas o anuladas.
+  El dinero llegó a la cuenta de la junta: devuélvelo al socio o acuérdalo con él.
+  <ul class="mb-0">{% for qr in duplicados %}<li>{{ qr.multa.socio.nombre_completo }} — Bs {{ qr.monto_pagado }} ({{ qr.confirmado_en|date:"d/m/Y H:i" }}) — {{ qr.multa.descripcion }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<div class="card">
+  <div class="card-header">
+    <form class="form-inline" method="get">
+      <select name="estado" class="form-control form-control-sm mr-2 mb-1" onchange="this.form.submit()">
+        {% for valor, texto in estados %}<option value="{{ valor }}" {% if estado == valor %}selected{% endif %}>{{ texto }}</option>{% endfor %}
+        <option value="todas" {% if estado == 'todas' %}selected{% endif %}>Todas</option>
+      </select>
+      <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm mr-2 mb-1" placeholder="Socio o CI">
+      <button class="btn btn-sm btn-outline-primary mb-1">Buscar</button>
+      <span class="ml-auto mb-1"><strong>Total: Bs {{ total }}</strong></span>
+    </form>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-sm table-hover mb-0">
+      <thead><tr><th>Socio</th><th>Evento</th><th>Motivo</th><th class="text-right">Bs</th><th>Se cobra</th><th>Estado</th><th></th></tr></thead>
+      <tbody>
+        {% for m in multas %}
+        <tr>
+          <td>{{ m.socio.nombre_completo }}<br><small class="text-muted">CI {{ m.socio.ci }}</small></td>
+          <td><a href="{% url 'asistencia_evento' m.evento.pk %}">{{ m.evento.titulo }}</a><br><small class="text-muted">{{ m.evento.fecha|date:"d/m/Y" }}</small></td>
+          <td>{{ m.get_motivo_display }}</td>
+          <td class="text-right">{{ m.monto }}</td>
+          <td>{% if m.destino == 'recibo' %}En el recibo{% else %}Aparte{% endif %}</td>
+          <td>
+            {% if m.estado == 'pendiente' %}<span class="badge badge-warning">{% if m.destino == 'recibo' %}Espera el próximo recibo{% else %}Por cobrar{% endif %}</span>
+            {% elif m.estado == 'en_recibo' %}<span class="badge badge-info">En recibo</span>{% if m.recibo %} <a href="{% url 'cobro_detalle' m.recibo.pk %}">N° {{ m.recibo.numero_recibo }}</a>{% endif %}
+            {% elif m.estado == 'pagada' %}<span class="badge badge-success">Pagada</span> <small class="text-muted">{{ m.pagada_en|date:"d/m/Y" }}{% if m.metodo_pago == 'qr_banco' %} · QR del banco{% endif %}</small>
+            {% else %}<span class="badge badge-secondary">Anulada</span><br><small class="text-muted">{{ m.motivo_anulacion }}</small>{% endif %}
+          </td>
+          <td class="text-right text-nowrap">
+            {% if m.estado == 'pendiente' and m.destino == 'aparte' %}
+              <form method="post" action="{% url 'asistencia_multa_cobrar' m.pk %}" class="d-inline" onsubmit="return confirm('¿Cobrar Bs {{ m.monto }} en efectivo a {{ m.socio.nombre_completo|escapejs }}?');">
+                {% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+                <button class="btn btn-xs btn-success"><i class="fas fa-money-bill"></i> Cobrar</button>
+              </form>
+            {% elif m.estado == 'pendiente' %}
+              <form method="post" action="{% url 'asistencia_multa_aparte' m.pk %}" class="d-inline" onsubmit="return confirm('¿Cobrar esta multa aparte en vez de esperar su próximo recibo?');">
+                {% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+                <button class="btn btn-xs btn-outline-secondary" title="Por ejemplo, si el socio no tiene medidor">Cobrar aparte</button>
+              </form>
+            {% endif %}
+            {% if m.estado == 'pendiente' or m.estado == 'en_recibo' %}
+              <form method="post" action="{% url 'asistencia_multa_anular' m.pk %}" class="d-inline" onsubmit="var t=prompt('Motivo para anular:'); if(!t) return false; this.motivo.value=t; return true;">
+                {% csrf_token %}<input type="hidden" name="motivo"><input type="hidden" name="volver" value="{{ request.get_full_path }}">
+                <button class="btn btn-xs btn-outline-danger">Anular</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">No hay multas aquí.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

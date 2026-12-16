@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+
+{% block title %}Asistencia{% endblock %}
+{% block page_title %}Control de asistencia{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item active">Asistencia</li>
+{% endblock %}
+
+{% block content %}
+{% include 'asistencia/_menu.html' %}
+
+{% if fotos_por_aprobar %}
+<div class="alert alert-info">
+  <i class="fas fa-camera mr-1"></i> Hay {{ fotos_por_aprobar }} foto(s) de socios esperando tu aprobación.
+  <a href="{% url 'asistencia_fotos' %}?filtro=pendientes" class="alert-link">Revisarlas</a>
+</div>
+{% endif %}
+{% if multas_aparte.n %}
+<div class="alert alert-warning">
+  <i class="fas fa-gavel mr-1"></i> {{ multas_aparte.n }} multa(s) por cobrar aparte (Bs {{ multas_aparte.total }}).
+  <a href="{% url 'asistencia_multas' %}?estado=pendiente" class="alert-link">Ver multas</a>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header d-flex align-items-center">
+    <h3 class="card-title mb-0"><i class="fas fa-calendar-check mr-2"></i>Reuniones y trabajos comunales</h3>
+    <a href="{% url 'asistencia_evento_crear' %}" class="btn btn-success btn-sm ml-auto"><i class="fas fa-plus mr-1"></i> Nuevo evento</a>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-hover mb-0">
+      <thead>
+        <tr><th>Fecha</th><th>Evento</th><th>Tipo</th><th class="text-center">Vinieron</th><th class="text-center">Faltas</th><th>Estado</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for e in eventos %}
+        <tr>
+          <td>{{ e.fecha|date:"d/m/Y" }} <small class="text-muted">{{ e.hora_inicio|time:"H:i" }}</small></td>
+          <td><a href="{% url 'asistencia_evento' e.pk %}">{{ e.titulo }}</a>{% if e.lugar %}<br><small class="text-muted">{{ e.lugar }}</small>{% endif %}</td>
+          <td>{{ e.get_tipo_display }}</td>
+          <td class="text-center">{{ e.presentes }}</td>
+          <td class="text-center">{% if e.abierto %}—{% else %}{{ e.faltas }}{% endif %}</td>
+          <td>{% if e.abierto %}<span class="badge badge-success">Abierto</span>{% else %}<span class="badge badge-secondary">Cerrado</span>{% endif %}</td>
+          <td class="text-right text-nowrap">
+            {% if e.abierto %}<a href="{% url 'asistencia_escanear' e.pk %}" class="btn btn-sm btn-primary"><i class="fas fa-qrcode"></i> Escanear</a>{% endif %}
+            <a href="{% url 'asistencia_evento' e.pk %}" class="btn btn-sm btn-outline-secondary">Ver</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Todavía no hay eventos. Crea el primero con "Nuevo evento".</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

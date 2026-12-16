@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+
+{% block title %}{% if nuevo %}Nuevo evento{% else %}Editar evento{% endif %}{% endblock %}
+{% block page_title %}{% if nuevo %}Nuevo evento{% else %}Editar evento{% endif %}{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item active">{% if nuevo %}Nuevo{% else %}Editar{% endif %}</li>
+{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-body">
+        <form method="post">
+          {% csrf_token %}
+          <div class="form-group">
+            <label>Tipo</label>
+            <div>
+              {% for valor, texto in tipos %}
+              <div class="custom-control custom-radio custom-control-inline">
+                <input type="radio" id="tipo_{{ valor }}" name="tipo" value="{{ valor }}" class="custom-control-input" {% if evento.tipo == valor %}checked{% endif %}>
+                <label class="custom-control-label" for="tipo_{{ valor }}">{{ texto }}</label>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="titulo">Título <span class="text-danger">*</span></label>
+            <input type="text" id="titulo" name="titulo" class="form-control" maxlength="150" required
+                   value="{{ evento.titulo }}" placeholder="Ej.: Asamblea general de diciembre">
+          </div>
+          <div class="row">
+            <div class="form-group col-md-4">
+              <label for="fecha">Fecha <span class="text-danger">*</span></label>
+              <input type="date" id="fecha" name="fecha" class="form-control" value="{{ evento.fecha|date:'Y-m-d' }}" required>
+            </div>
+            <div class="form-group col-md-4">
+              <label for="hora_inicio">Hora de inicio <span class="text-danger">*</span></label>
+              <input type="time" id="hora_inicio" name="hora_inicio" class="form-control" value="{{ evento.hora_inicio|time:'H:i' }}" required>
+            </div>
+            <div class="form-group col-md-4">
+              <label for="hora_fin">Hora de fin</label>
+              <input type="time" id="hora_fin" name="hora_fin" class="form-control" value="{{ evento.hora_fin|time:'H:i' }}">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="lugar">Lugar</label>
+            <input type="text" id="lugar" name="lugar" class="form-control" maxlength="150" value="{{ evento.lugar }}" placeholder="Ej.: Sede de la junta">
+          </div>
+
+          <h6 class="mt-4 mb-2 text-muted">Tolerancia y multas de este evento</h6>
+          <div class="row">
+            <div class="form-group col-md-4">
+              <label for="tolerancia">Tolerancia (minutos)</label>
+              <input type="number" id="tolerancia" name="tolerancia" class="form-control" min="0" value="{{ evento.tolerancia }}">
+              <small class="text-muted">Después de este tiempo, cuenta como atraso.</small>
+            </div>
+            <div class="form-group col-md-4">
+              <label for="multa_falta">Multa por falta (Bs)</label>
+              <input type="number" id="multa_falta" name="multa_falta" class="form-control" min="0" step="0.01" value="{{ evento.multa_falta }}">
+            </div>
+            <div class="form-group col-md-4">
+              <label for="multa_atraso">Multa por atraso (Bs)</label>
+              <input type="number" id="multa_atraso" name="multa_atraso" class="form-control" min="0" step="0.01" value="{{ evento.multa_atraso }}">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Las multas de este evento</label>
+            {% for valor, texto in multas_en %}
+            <div class="custom-control custom-radio">
+              <input type="radio" id="multas_{{ valor }}" name="multas_en" value="{{ valor }}" class="custom-control-input" {% if evento.multas_en == valor %}checked{% endif %}>
+              <label class="custom-control-label" for="multas_{{ valor }}">{{ texto }}</label>
+            </div>
+            {% endfor %}
+          </div>
+          <small class="text-muted d-block mb-3">Los valores sugeridos salen de los Ajustes de asistencia; aquí puedes cambiarlos según la gravedad del evento.</small>
+
+          <button type="submit" class="btn btn-success"><i class="fas fa-save mr-1"></i> Guardar</button>
+          <a href="{% if nuevo %}{% url 'asistencia_eventos' %}{% else %}{% url 'asistencia_evento' evento.pk %}{% endif %}" class="btn btn-secondary">Cancelar</a>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

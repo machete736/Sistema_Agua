@@ -131,10 +131,10 @@
                   {% endif %}
                   — Medidor: {{ m.numero_medidor|default:"S/N" }}
                   {% if m.manzano %}
-                    — Mzno. {{ m.manzano }}
+                    — {{ junta.txt_zona_corta|default:"Mzno." }} {{ m.manzano }}
                   {% endif %}
                   {% if m.parcela %}
-                    — Parcela {{ m.parcela }}
+                    — {{ junta.txt_lote|default:"Parcela" }} {{ m.parcela }}
                   {% endif %}
                 </option>
               {% empty %}
@@ -179,12 +179,12 @@
                 </div>
 
                 <div class="col-md-4">
-                  <small class="text-muted">Manzano</small>
+                  <small class="text-muted">{{ junta.txt_zona|default:"Manzano" }}</small>
                   <p class="mb-2"><strong id="dato_manzano">—</strong></p>
                 </div>
 
                 <div class="col-md-4">
-                  <small class="text-muted">Parcela</small>
+                  <small class="text-muted">{{ junta.txt_lote|default:"Parcela" }}</small>
                   <p class="mb-2"><strong id="dato_parcela">—</strong></p>
                 </div>
 
@@ -331,8 +331,8 @@
                   <div class="ocr-detalle">CI: <span id="ocr_socio_ci">—</span></div>
                   <div class="ocr-detalle">Medidor: <span id="ocr_numero_medidor">—</span></div>
                   <div class="ocr-detalle">
-                    Manzano: <span id="ocr_manzano">—</span>
-                    · Parcela: <span id="ocr_parcela">—</span>
+                    {{ junta.txt_zona|default:"Manzano" }}: <span id="ocr_manzano">—</span>
+                    · {{ junta.txt_lote|default:"Parcela" }}: <span id="ocr_parcela">—</span>
                   </div>
                   <div class="ocr-detalle">
                     Última lectura: <strong id="ocr_lectura_anterior">—</strong> m³

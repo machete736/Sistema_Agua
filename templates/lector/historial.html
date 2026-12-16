@@ -23,7 +23,7 @@
   <div class="card-body">
     {% if medidor.manzano %}
       <p class="text-muted mb-3">
-        Manzano {{ medidor.manzano }}{% if medidor.parcela %} · Parcela {{ medidor.parcela }}{% endif %}
+        {{ junta.txt_zona|default:"Manzano" }} {{ medidor.manzano }}{% if medidor.parcela %} · {{ junta.txt_lote|default:"Parcela" }} {{ medidor.parcela }}{% endif %}
       </p>
     {% endif %}
 

@@ -1,0 +1,27 @@
+<script>
+  // Contraseñas que escribe el administrador al crear o resetear una cuenta (campos con data-ver-clave):
+  // se muestran a la vista para poder revisarlas y pasárselas a la persona; el ojo las oculta o las vuelve a mostrar.
+  // Con data-ver-clave="oculta" (ej. datos del banco) empiezan ocultas.
+  document.querySelectorAll('input[data-ver-clave]').forEach(function (campo) {
+    var grupo = document.createElement('div');
+    grupo.className = 'input-group';
+    campo.parentNode.insertBefore(grupo, campo);
+    grupo.appendChild(campo);
+
+    var lado = document.createElement('div');
+    lado.className = 'input-group-append';
+    var boton = document.createElement('button');
+    boton.type = 'button';
+    boton.className = 'btn btn-outline-secondary';
+    lado.appendChild(boton);
+    grupo.appendChild(lado);
+
+    function mostrar(visible) {
+      campo.type = visible ? 'text' : 'password';
+      boton.innerHTML = visible ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+      boton.title = visible ? 'Ocultar contraseña' : 'Mostrar contraseña';
+    }
+    boton.addEventListener('click', function () { mostrar(campo.type === 'password'); });
+    mostrar(campo.dataset.verClave !== 'oculta');
+  });
+</script>

@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+
+{% block title %}Pagos con banco{% endblock %}
+{% block page_title %}Pagos con QR del banco{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'pagos_lista' %}">Pagos</a></li>
+  <li class="breadcrumb-item active">Con banco</li>
+{% endblock %}
+
+{% block content %}
+{% if duplicados %}
+<div class="card card-outline card-danger">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-exclamation-triangle text-danger mr-1"></i> Pagos duplicados por resolver</h3>
+  </div>
+  <div class="card-body">
+    <p class="text-muted small">El banco confirmó estos pagos, pero el recibo ya estaba pagado (por ejemplo, en efectivo).
+      El dinero llegó a la cuenta de la junta dos veces: devuélvelo al socio o acuerda con él, y márcalo como resuelto.</p>
+    <table class="table table-sm">
+      <thead><tr><th>Confirmado</th><th>Recibo</th><th>Socio</th><th>Pagó</th><th class="text-right">Bs</th><th></th></tr></thead>
+      <tbody>
+        {% for qr in duplicados %}
+        <tr>
+          <td>{{ qr.confirmado_en|date:"d/m/Y H:i" }}</td>
+          <td><a href="{% url 'cobro_detalle' qr.recibo.pk %}">N° {{ qr.recibo.numero_recibo }}</a></td>
+          <td>{{ qr.recibo.socio.nombre_completo }}</td>
+          <td>{{ qr.pagador|default:"—" }}</td>
+          <td class="text-right">{{ qr.monto_pagado }}</td>
+          <td class="text-right">
+            <form method="post" action="{% url 'pago_banco_resuelto' qr.pk %}" onsubmit="return confirm('¿Ya se resolvió con el socio?');">
+              {% csrf_token %}<button class="btn btn-sm btn-outline-success">Resuelto</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-university mr-1"></i> QR del banco generados</h3>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr><th>Generado</th><th>Recibo</th><th>Socio</th><th>Periodo</th><th class="text-right">Bs</th><th>Estado</th><th>Pagó</th></tr>
+        </thead>
+        <tbody>
+          {% for qr in qrs %}
+          <tr>
+            <td>{{ qr.creado|date:"d/m/Y H:i" }}</td>
+            <td><a href="{% url 'cobro_detalle' qr.recibo.pk %}">N° {{ qr.recibo.numero_recibo }}</a></td>
+            <td>{{ qr.recibo.socio.nombre_completo }}</td>
+            <td>{% if qr.recibo.lectura %}{{ qr.recibo.lectura.periodo_nombre }}{% else %}—{% endif %}</td>
+            <td class="text-right">{{ qr.monto }}</td>
+            <td>
+              {% if qr.estado == 'pagado' %}<span class="badge badge-success">Pagado</span>{% if qr.duplicado %} <span class="badge badge-danger">Duplicado</span>{% endif %}
+              {% elif qr.estado == 'esperando' %}<span class="badge badge-warning">Esperando</span>
+              {% else %}<span class="badge badge-secondary">Vencido</span>{% endif %}
+            </td>
+            <td>{% if qr.estado == 'pagado' %}{{ qr.pagador|default:"—" }}<br><small class="text-muted">{{ qr.confirmado_en|date:"d/m H:i" }}</small>{% else %}—{% endif %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="7" class="text-center text-muted py-4">Todavía no hay pagos con QR del banco.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

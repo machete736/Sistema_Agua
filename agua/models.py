@@ -1,17 +1,219 @@
+import secrets
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.conf import settings
 from django.utils import timezone
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, UserManager
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Count, Max, Sum
 from django.db.models.signals import post_save, post_delete, pre_save
 from django.dispatch import receiver
-from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.urls import Resolver404, resolve
+from django.utils.text import slugify
+
+from . import cifrado, tenant
 from .middleware_bitacora import get_usuario_actual, get_ip_actual
+
+
+# =============================================================
+# SAAS — JUNTAS (cada junta vecinal es un cliente)
+# =============================================================
+
+# Funciones que el dueño del SaaS activa o apaga en cada junta (las vistas
+# las exigen con el decorador @requiere). Los nombres 'qr_manual' y
+# 'qr_banco' salen del modo de cobro (Junta.cobro_qr).
+FUNCIONES_JUNTA = {
+    'app_movil': 'App móvil para los socios',
+    'ocr_lecturas': 'Lectura inteligente del medidor con la cámara (OCR)',
+    'qr_manual': 'Cobro con QR propio y comprobante revisado por el tesorero',
+    'qr_banco': 'Cobro con QR del banco (se confirma solo)',
+    'asistencia': 'Control de asistencia (reuniones y trabajos comunales)',
+}
+
+
+CATEGORIAS_EGRESO_INICIALES = [
+    'Pago a trabajadores', 'Limpieza', 'Compra de repuestos', 'Mantenimiento y reparaciones',
+    'Energía eléctrica', 'Material de escritorio', 'Otros',
+]
+CATEGORIAS_INGRESO_INICIALES = ['Venta de materiales', 'Donación', 'Alquiler', 'Otros ingresos']
+
+
+class Junta(models.Model):
+    """Un cliente del SaaS: una junta vecinal con su comité de agua."""
+
+    nombre = models.CharField(max_length=100, help_text='Ej.: Junta Vecinal "Paraíso"')
+    nombre_comite = models.CharField('Nombre del comité', max_length=100,
+                                     default='Comité de Agua Potable')
+    slug = models.SlugField('Dirección', max_length=50, unique=True,
+                            help_text='Su página de ingreso es /<dirección>/ (ej. paraiso).')
+    # Qué puede usar la junta (lo decide el dueño del SaaS).
+    COBRO_NINGUNO, COBRO_MANUAL, COBRO_BANCO = 'ninguno', 'manual', 'banco'
+    COBRO_QR_CHOICES = [
+        (COBRO_NINGUNO, 'Sin cobro por QR (solo efectivo en oficina)'),
+        (COBRO_MANUAL, 'QR propio + comprobante que revisa el tesorero'),
+        (COBRO_BANCO, 'QR del Banco Económico (se confirma solo)'),
+    ]
+    app_movil = models.BooleanField(FUNCIONES_JUNTA['app_movil'], default=True)
+    ocr_lecturas = models.BooleanField(FUNCIONES_JUNTA['ocr_lecturas'], default=False)
+    cobro_qr = models.CharField('Cobro por QR', max_length=10, choices=COBRO_QR_CHOICES, default=COBRO_MANUAL,
+                                help_text='El efectivo en oficina se puede cobrar siempre.')
+    asistencia = models.BooleanField(FUNCIONES_JUNTA['asistencia'], default=False)
+    # Ajustes de asistencia: los pone el administrador de la junta. Al crear
+    # un evento se copian y ahí se pueden cambiar (según la gravedad).
+    MULTAS_EN_RECIBO, MULTAS_APARTE = 'recibo', 'aparte'
+    MULTAS_EN_CHOICES = [
+        (MULTAS_EN_RECIBO, 'Se suman al próximo recibo de agua'),
+        (MULTAS_APARTE, 'Se cobran aparte'),
+    ]
+    asis_multas_en = models.CharField('Las multas de asistencia', max_length=10,
+                                      choices=MULTAS_EN_CHOICES, default=MULTAS_EN_RECIBO)
+    asis_tolerancia = models.PositiveSmallIntegerField('Tolerancia (minutos)', default=15)
+    asis_multa_falta = models.DecimalField('Multa por falta (sugerida)', max_digits=10,
+                                           decimal_places=2, default=Decimal('0.00'))
+    asis_multa_atraso = models.DecimalField('Multa por atraso (sugerida)', max_digits=10,
+                                            decimal_places=2, default=Decimal('0.00'))
+    # Cómo se ubican las casas. En la base siguen siendo los campos
+    # Medidor.manzano y Medidor.parcela; solo cambia el nombre en pantalla.
+    UBICACION_MANZANO, UBICACION_CALLE = 'manzano', 'calle'
+    UBICACION_CHOICES = [
+        (UBICACION_MANZANO, 'Manzano y parcela'),
+        (UBICACION_CALLE, 'Calle y número de casa'),
+    ]
+    ubicacion = models.CharField('Las casas se ubican por', max_length=10,
+                                 choices=UBICACION_CHOICES, default=UBICACION_MANZANO)
+    activa = models.BooleanField(default=True,
+                                 help_text='Si se desactiva (por falta de pago), nadie de la junta puede entrar.')
+    logo = models.ImageField(upload_to='juntas/logos/', null=True, blank=True)
+    direccion = models.CharField('Dirección física', max_length=150, blank=True)
+    telefono = models.CharField('Teléfono', max_length=30, blank=True)
+    contacto = models.CharField('Contacto (nombre / teléfono)', max_length=120, blank=True,
+                                help_text='Persona con quien se habla del servicio. Solo lo ve el dueño del SaaS.')
+    # La app de Paraíso que ya está instalada no manda la junta al iniciar
+    # sesión, y sus socios entran con su CI tal cual. Las juntas nuevas usan
+    # usuarios "<dirección>.<CI>" para que el mismo CI pueda existir en dos juntas.
+    app_legado = models.BooleanField(
+        'Socios entran con el CI solo (app antigua)', default=False,
+        help_text='Solo para Paraíso: su app instalada no envía la junta.')
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'juntas'
+        ordering = ['nombre']
+
+    def __str__(self):
+        return self.nombre
+
+    @property
+    def encabezado(self):
+        """Ej.: 'Comité de Agua Potable Junta Vecinal "Paraíso"' (reportes y Excel)."""
+        return f'{self.nombre_comite} {self.nombre}'.strip()
+
+    def tiene(self, funcion):
+        """¿La junta tiene activada esta función? (ver FUNCIONES_JUNTA)."""
+        if funcion == 'qr_manual':
+            return self.cobro_qr == self.COBRO_MANUAL
+        if funcion == 'qr_banco':
+            return self.cobro_qr == self.COBRO_BANCO
+        return bool(getattr(self, funcion, False))
+
+    def funciones(self):
+        """[(activa, nombre)] para el panel del dueño del SaaS."""
+        return [(self.tiene(campo), nombre) for campo, nombre in FUNCIONES_JUNTA.items()]
+
+    def crear_categorias_iniciales(self):
+        """Categorías de egreso e ingreso con las que empieza toda junta nueva."""
+        for nombre in CATEGORIAS_EGRESO_INICIALES:
+            CategoriaEgreso.todos.get_or_create(junta=self, nombre=nombre)
+        for nombre in CATEGORIAS_INGRESO_INICIALES:
+            CategoriaIngreso.todos.get_or_create(junta=self, nombre=nombre)
+
+    # Nombres en pantalla de Medidor.manzano y Medidor.parcela.
+    @property
+    def por_calle(self):
+        return self.ubicacion == self.UBICACION_CALLE
+
+    @property
+    def txt_zona(self):
+        return 'Calle' if self.por_calle else 'Manzano'
+
+    @property
+    def txt_lote(self):
+        return 'Nº casa' if self.por_calle else 'Parcela'
+
+    @property
+    def txt_zona_corta(self):
+        return 'C.' if self.por_calle else 'Mzno.'
+
+    @property
+    def txt_lote_corta(self):
+        return 'Nº' if self.por_calle else 'Parc.'
+
+    @property
+    def paquete_app(self):
+        """Identificador Android de la app de esta junta (ver app_juntas/compilar_junta.ps1)."""
+        return 'com.example.agua_juntas.' + self.slug.replace('-', '_')
+
+    def version_app(self):
+        """(última versión subida, código de la versión mínima obligatoria) de la app de la junta."""
+        ultima = self.versiones_app.order_by('-codigo').first()
+        minima = self.versiones_app.filter(obligatoria=True).aggregate(m=Max('codigo'))['m'] or 0
+        return ultima, minima
+
+    def usuario_socio(self, ci):
+        """Nombre de usuario de la app para el socio con este CI."""
+        ci = (ci or '').strip()
+        return ci if self.app_legado else f'{self.slug}.{ci}'
+
+    def clean(self):
+        self.slug = slugify(self.slug or self.nombre)
+        if not self.slug:
+            raise ValidationError({'slug': 'Escribe una dirección (solo letras, números y guiones).'})
+        # La dirección no puede tapar una pantalla del sistema (ej. /socios/).
+        try:
+            vista = resolve(f'/{self.slug}/')
+            if vista.url_name != 'login_junta':
+                raise ValidationError({'slug': 'Esa dirección la usa el sistema; elige otra.'})
+        except Resolver404:
+            pass
+
+
+class DeJunta(models.Model):
+    """
+    Base de los modelos que pertenecen a una junta: les agrega el campo
+    `junta` y el manager que filtra por la junta activa (ver tenant.py).
+
+    `JUNTA_DESDE` nombra el campo "padre" del que se copia la junta cuando
+    no hay una junta activa (ej.: un cobro creado por la señal de la lectura).
+    """
+    junta = models.ForeignKey(Junta, on_delete=models.PROTECT, related_name='+', editable=False)
+
+    objects = tenant.PorJunta()
+    todos = models.Manager()  # sin filtro: para el panel del dueño del SaaS y los comandos
+
+    JUNTA_DESDE = ()
+
+    class Meta:
+        abstract = True
+
+    def asignar_junta(self):
+        if self.junta_id:
+            return
+        for campo in self.JUNTA_DESDE:
+            padre = getattr(self, campo, None)
+            if padre is not None and getattr(padre, 'junta_id', None):
+                self.junta_id = padre.junta_id
+                return
+        self.junta_id = tenant.junta_actual_id()
+
+    def save(self, *args, **kwargs):
+        self.asignar_junta()
+        super().save(*args, **kwargs)
+
+
 # =============================================================
 # USUARIO PERSONALIZADO CON ROLES
 # =============================================================
@@ -38,7 +240,6 @@ class Usuario(AbstractUser):
 
     ci = models.CharField(
         max_length=20,
-        unique=True,
         null=True,
         blank=True,
         verbose_name='Carnet de identidad'
@@ -53,10 +254,35 @@ class Usuario(AbstractUser):
     activo = models.BooleanField(default=True)
     fecha_registro = models.DateTimeField(auto_now_add=True)
 
+    # Junta a la que pertenece. Vacío solo para el dueño del SaaS
+    # (superusuario que entra al panel /plataforma/).
+    junta = models.ForeignKey(Junta, on_delete=models.PROTECT, null=True, blank=True,
+                              related_name='usuarios')
+
+    objects = tenant.UsuariosPorJunta()
+    todos = UserManager()  # sin filtro: el nombre de usuario es único en todo el sistema
+
     class Meta:
         db_table = 'usuarios'
         verbose_name = 'Usuario'
         verbose_name_plural = 'Usuarios'
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'ci'], name='usuario_ci_unico_por_junta'),
+        ]
+
+    def save(self, *args, **kwargs):
+        # Un usuario creado dentro de una junta (por su administrador) es de esa junta.
+        if not self.junta_id and not self.is_superuser:
+            self.junta_id = tenant.junta_actual_id()
+        # El dueño del SaaS trabaja como administrador cuando entra a una junta.
+        if self.is_superuser and not self.junta_id:
+            self.rol = self.ROL_ADMIN
+        super().save(*args, **kwargs)
+
+    @property
+    def es_dueno_saas(self):
+        """El dueño del SaaS: superusuario sin junta (panel /plataforma/)."""
+        return self.is_superuser and not self.junta_id
 
     def __str__(self):
         return f"{self.get_full_name() or self.username} ({self.get_rol_display()})"
@@ -90,7 +316,7 @@ class Usuario(AbstractUser):
 # SOCIO
 # =============================================================
 
-class Socio(models.Model):
+class Socio(DeJunta):
     id_socio = models.UUIDField(
         primary_key=True,
         default=uuid.uuid4,
@@ -109,13 +335,11 @@ class Socio(models.Model):
 
     ci = models.CharField(
         max_length=20,
-        unique=True,
         verbose_name='Carnet de identidad'
     )
 
     codigo_cliente = models.CharField(
         max_length=50,
-        unique=True,
         null=True,
         blank=True,
         verbose_name='Código de cliente'
@@ -154,21 +378,45 @@ class Socio(models.Model):
         auto_now_add=True
     )
 
+    # Control de asistencia (solo juntas que lo tienen activado).
+    # `foto` es la que vale (sale al escanear y en el carnet). La que sube el
+    # socio desde la app queda en `foto_pendiente` hasta que el admin la apruebe.
+    foto = models.ImageField(upload_to='socios/fotos/', null=True, blank=True)
+    foto_pendiente = models.ImageField(upload_to='socios/fotos_pendientes/', null=True, blank=True)
+    foto_pendiente_en = models.DateTimeField(null=True, blank=True)
+    # Lo que lleva el QR del carnet. Es un código al azar (no el CI) para que
+    # nadie pueda armar el QR de otro; si pierde el carnet se cambia.
+    codigo_asistencia = models.CharField(max_length=24, null=True, blank=True, unique=True, editable=False)
+
     class Meta:
         db_table = 'socios'
         ordering = ['nombre_completo']
         verbose_name = 'Socio'
         verbose_name_plural = 'Socios'
+        # El CI y el código se repiten solo entre juntas distintas.
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'ci'], name='socio_ci_unico_por_junta'),
+            models.UniqueConstraint(fields=['junta', 'codigo_cliente'], name='socio_codigo_unico_por_junta'),
+        ]
 
     def __str__(self):
         return f"{self.nombre_completo} - {self.ci}"
+
+    def codigo_qr(self, nuevo=False):
+        """Código del QR de asistencia; lo crea la primera vez (o uno nuevo si se perdió el carnet)."""
+        if nuevo or not self.codigo_asistencia:
+            self.codigo_asistencia = 'SOC-' + secrets.token_hex(8).upper()
+            self.save(update_fields=['codigo_asistencia'])
+        return self.codigo_asistencia
+
+
 # =============================================================
 # MEDIDOR
 # Los medidores pueden tener mas de un titular (co-titulares).
 # Todos los co-titulares ven el mismo historial y deudas.
 # =============================================================
 
-class Medidor(models.Model):
+class Medidor(DeJunta):
     ESTADO_CHOICES = [
         ('Activo', 'Activo'),
         ('Cortado', 'Cortado'),
@@ -189,7 +437,7 @@ class Medidor(models.Model):
         related_name='medidores_cotitular',
         verbose_name='Co-titulares'
     )
-    numero_medidor = models.CharField(max_length=50, unique=True, null=True, blank=True)
+    numero_medidor = models.CharField(max_length=50, null=True, blank=True)
     manzano = models.CharField(max_length=50, null=True, blank=True)
     parcela = models.CharField(max_length=50, null=True, blank=True)
     estado = models.CharField(max_length=20, choices=ESTADO_CHOICES, default='Activo')
@@ -197,9 +445,31 @@ class Medidor(models.Model):
     class Meta:
         db_table = 'medidores'
         ordering = ['numero_medidor']
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'numero_medidor'], name='medidor_numero_unico_por_junta'),
+        ]
+
+    JUNTA_DESDE = ('socio',)
 
     def __str__(self):
         return self.numero_medidor or f"Medidor {self.id_medidor}"
+
+    def save(self, *args, **kwargs):
+        """
+        Además de guardar: si cambió el número (se puso un medidor nuevo),
+        guarda el número anterior en CambioMedidor. La vista puede poner `medidor.cambiado_por = usuario`.
+        """
+        self.asignar_junta()
+        numero_anterior = None
+        if not self._state.adding:
+            numero_anterior = Medidor.todos.filter(pk=self.pk).values_list('numero_medidor', flat=True).first()
+        super().save(*args, **kwargs)
+        if numero_anterior and numero_anterior != self.numero_medidor:
+            CambioMedidor.todos.create(
+                junta_id=self.junta_id, medidor=self, numero_anterior=numero_anterior,
+                numero_nuevo=self.numero_medidor or '',
+                registrado_por=getattr(self, 'cambiado_por', None),
+            )
 
     def todos_los_socios(self):
         """Devuelve el titular + todos los co-titulares."""
@@ -208,11 +478,27 @@ class Medidor(models.Model):
         ).distinct()
 
 
+class CambioMedidor(DeJunta):
+    """Historial de cambios de número de un medidor (se puso uno nuevo)."""
+    medidor = models.ForeignKey(Medidor, on_delete=models.CASCADE, related_name='cambios')
+    numero_anterior = models.CharField(max_length=50)
+    numero_nuevo = models.CharField(max_length=50, blank=True)
+    fecha = models.DateTimeField(auto_now_add=True)
+    registrado_por = models.ForeignKey('Usuario', on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='+')
+
+    class Meta:
+        db_table = 'cambios_medidor'
+        ordering = ['-fecha']
+
+    JUNTA_DESDE = ('medidor',)
+
+
 # =============================================================
 # AFILIACIÓN — Cobro de la "acción de agua"
 # =============================================================
 
-class Afiliacion(models.Model):
+class Afiliacion(DeJunta):
     """
     Registra el cobro único de la afiliación / acción de agua:
     - Cuando un socio nuevo entra a la asamblea.
@@ -286,6 +572,8 @@ class Afiliacion(models.Model):
         verbose_name = 'Afiliación'
         verbose_name_plural = 'Afiliaciones'
 
+    JUNTA_DESDE = ('socio',)
+
     def __str__(self):
         return f"Afiliación {self.socio.nombre_completo} - Bs {self.monto}"
 
@@ -293,7 +581,7 @@ class Afiliacion(models.Model):
 # =============================================================
 # TARIFA
 # =============================================================
-class Tarifa(models.Model):
+class Tarifa(DeJunta):
     id_tarifa = models.AutoField(primary_key=True)
 
     nombre = models.CharField(max_length=50)
@@ -378,13 +666,19 @@ class Tarifa(models.Model):
     def __str__(self):
         return self.nombre
 
+    @classmethod
+    def vigente(cls, junta_id):
+        """La tarifa activa de una junta (filtra a mano: sirve también fuera de una petición)."""
+        return (cls.todos.filter(junta_id=junta_id, activa=True)
+                .order_by('-id_tarifa').first())
+
 # =============================================================
 # LECTURA DE MEDIDOR
 # Campo sincronizado eliminado — el sistema es centralizado.
 # La foto se guarda como archivo en el servidor.
 # =============================================================
 
-class Lectura(models.Model):
+class Lectura(DeJunta):
     id_lectura = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     medidor = models.ForeignKey(
         Medidor,
@@ -428,6 +722,8 @@ class Lectura(models.Model):
             )
         ]
 
+    JUNTA_DESDE = ('medidor',)
+
     def save(self, *args, **kwargs):
         if self.lectura_actual < self.lectura_anterior:
             raise ValidationError(
@@ -466,7 +762,7 @@ class Lectura(models.Model):
 # RECIBO
 # =============================================================
 
-class Cobro(models.Model):
+class Cobro(DeJunta):
     ESTADO_CHOICES = [
         ('Pendiente', 'Pendiente'),
         ('En Revision', 'En Revision'),
@@ -486,8 +782,8 @@ class Cobro(models.Model):
     }
 
     id_recibo = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    numero_recibo = models.PositiveIntegerField(unique=True, null=True, blank=True,
-                                                editable=False)
+    # Numeración propia de cada junta (cada una empieza en 1).
+    numero_recibo = models.PositiveIntegerField(null=True, blank=True, editable=False)
     socio = models.ForeignKey(
         Socio,
         on_delete=models.CASCADE,
@@ -520,6 +816,10 @@ class Cobro(models.Model):
                                          default=Decimal('0.00'))
     otros = models.DecimalField(max_digits=10, decimal_places=2,
                                 default=Decimal('0.00'))
+    # Multas de reuniones y trabajos comunales que la junta suma al recibo
+    # (ver MultaAsistencia). No es un cargo especial: no se toca en "Editar cargos".
+    multas_asistencia = models.DecimalField(max_digits=10, decimal_places=2,
+                                            default=Decimal('0.00'))
     monto_total = models.DecimalField(max_digits=10, decimal_places=2,
                                       default=Decimal('0.00'), editable=False)
     estado_pago = models.CharField(max_length=20, choices=ESTADO_CHOICES,
@@ -528,9 +828,15 @@ class Cobro(models.Model):
     class Meta:
         db_table = 'recibos'
         ordering = ['-fecha_emision', '-numero_recibo']
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'numero_recibo'], name='recibo_numero_unico_por_junta'),
+        ]
+
+    JUNTA_DESDE = ('lectura', 'socio')
 
     def save(self, *args, **kwargs):
-        tarifa = Tarifa.objects.filter(activa=True).order_by('-id_tarifa').first()
+        self.asignar_junta()
+        tarifa = Tarifa.vigente(self.junta_id)
 
         if self.lectura_id and tarifa:
             importe_por_consumo = self.lectura.consumo_cubos * tarifa.costo_por_cubo
@@ -551,11 +857,13 @@ class Cobro(models.Model):
             + self.reconexion
             + self.limpieza_tanque
             + self.falta_asamblea
+            + self.multas_asistencia
             + self.otros
         )
 
         if self.numero_recibo is None:
-            ultimo = Cobro.objects.aggregate(max_num=Max('numero_recibo'))['max_num']
+            ultimo = Cobro.todos.filter(junta_id=self.junta_id).aggregate(
+                max_num=Max('numero_recibo'))['max_num']
             self.numero_recibo = (ultimo or 0) + 1
 
         super().save(*args, **kwargs)
@@ -574,7 +882,7 @@ class Cobro(models.Model):
         toma de la tarifa activa vigente al momento de guardar — nunca
         se escribe a mano, para que no quede desactualizado.
         """
-        tarifa = Tarifa.objects.filter(activa=True).order_by('-id_tarifa').first()
+        tarifa = Tarifa.vigente(self.junta_id)
         marcados = set(marcados)
 
         # Recordar si el tesorero perdonó la reconexión, para no volver a sumarla.
@@ -642,7 +950,7 @@ class Cobro(models.Model):
             return 0
 
         if tarifa is None:
-            tarifa = Tarifa.objects.filter(activa=True).order_by('-id_tarifa').first()
+            tarifa = Tarifa.vigente(self.junta_id)
         dias_gracia = tarifa.dias_gracia if tarifa else 0
 
         inicio_atraso_efectivo = inicio_atraso + timedelta(days=dias_gracia)
@@ -673,7 +981,7 @@ class Cobro(models.Model):
         if self.estado_pago in ('Cancelado', 'En Revision') or not self.lectura_id:
             return False
 
-        tarifa = Tarifa.objects.filter(activa=True).order_by('-id_tarifa').first()
+        tarifa = Tarifa.vigente(self.junta_id)
         if not tarifa:
             return False
 
@@ -721,12 +1029,13 @@ class Cobro(models.Model):
         Revisa los cobros del medidor y, si corresponde, suma la reconexión
         al 3.er cobro impago. Devuelve el cobro modificado o None.
         """
-        tarifa = Tarifa.objects.filter(activa=True).order_by('-id_tarifa').first()
+        medidor = Medidor.todos.filter(pk=medidor_id).first()
+        tarifa = Tarifa.vigente(medidor.junta_id) if medidor else None
         if not tarifa or not tarifa.costo_reconexion or tarifa.costo_reconexion <= 0:
             return None
 
         cobros = list(
-            cls.objects.filter(lectura__medidor_id=medidor_id)
+            cls.todos.filter(lectura__medidor_id=medidor_id)
             .select_related('lectura')
             .order_by('lectura__periodo')
         )
@@ -807,10 +1116,12 @@ def generar_cobro_automatico(sender, instance, created, **kwargs):
     # Si por alguna razón ya existe un cobro para esta lectura (OneToOne), no duplicar.
     if hasattr(instance, 'recibo'):
         return
-    Cobro.objects.create(
+    cobro = Cobro.objects.create(
         socio=instance.medidor.socio,
         lectura=instance,
     )
+    # Multas de asistencia que la junta suma al próximo recibo.
+    MultaAsistencia.cargar_en_recibo(cobro)
     # Si con este cobro el medidor junta 3 impagos, se suma la reconexión.
     Cobro.aplicar_reconexion_automatica(instance.medidor_id)
 
@@ -819,10 +1130,11 @@ def generar_cobro_automatico(sender, instance, created, **kwargs):
 # PAGO
 # =============================================================
 
-class Pago(models.Model):
+class Pago(DeJunta):
     METODO_CHOICES = [
         ('efectivo', 'Efectivo'),
         ('qr', 'QR'),
+        ('qr_banco', 'QR del banco'),  # confirmado por el banco (pagos_banco.py)
     ]
 
     # Los pagos que registra el tesorero en el panel nacen "Aprobado".
@@ -878,6 +1190,8 @@ class Pago(models.Model):
         db_table = 'pagos'
         ordering = ['-fecha_pago']
 
+    JUNTA_DESDE = ('recibo',)
+
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         # Actualizar estado del recibo segun sus pagos
@@ -890,7 +1204,7 @@ class Pago(models.Model):
 # TRANSACCIONES QR BNB
 # =============================================================
 
-class TransaccionQRBNB(models.Model):
+class TransaccionQRBNB(DeJunta):
 
     ESTADOS = [
         ('GENERADO', 'Generado'),
@@ -952,6 +1266,8 @@ class TransaccionQRBNB(models.Model):
         db_table = 'transacciones_qr_bnb'
         ordering = ['-fecha_creacion']
 
+    JUNTA_DESDE = ('recibo',)
+
     def __str__(self):
         return f"QR {self.qr_id_bnb} - {self.estado}"
     
@@ -960,11 +1276,10 @@ class TransaccionQRBNB(models.Model):
 # =============================================================
     
 
-class QRGenerico(models.Model):
+class QRGenerico(DeJunta):
     monto = models.DecimalField(
         max_digits=10,
         decimal_places=2,
-        unique=True,
         null=True,
         blank=True,
         verbose_name="Monto exacto (Bs)",
@@ -985,6 +1300,9 @@ class QRGenerico(models.Model):
         verbose_name = "QR Genérico"
         verbose_name_plural = "QRs Genéricos"
         ordering = ['monto']
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'monto'], name='qr_monto_unico_por_junta'),
+        ]
 
     def __str__(self):
         if self.monto is None:
@@ -997,11 +1315,134 @@ class QRGenerico(models.Model):
 
 
 # =============================================================
+# COBRO CON QR DEL BANCO (juntas con cobro_qr = 'banco')
+#
+# Cada junta cobra a SU propia cuenta con SUS credenciales del banco, que
+# carga el dueño del SaaS en la plataforma (la junta no las ve). El socio
+# genera en la app un QR con el monto exacto del recibo, lo paga desde la
+# app de su banco y el sistema le pregunta al banco hasta que lo confirma:
+# entonces registra el pago y el recibo queda Cancelado solo
+# (ver pagos_banco.py y el conector baneco.py).
+# =============================================================
+
+class VersionApp(models.Model):
+    """
+    Un APK de la app de una junta, subido por el dueño del SaaS en /plataforma/.
+    La app pregunta al abrirse cuál es la última versión: si la suya es más
+    vieja que la última obligatoria, no deja usarla hasta actualizar.
+    """
+    junta = models.ForeignKey(Junta, on_delete=models.CASCADE, related_name='versiones_app')
+    codigo = models.PositiveIntegerField('versionCode')
+    nombre = models.CharField('Versión', max_length=30)
+    paquete = models.CharField(max_length=150)
+    apk = models.FileField(upload_to='apps/', null=True, blank=True)
+    tamano = models.PositiveBigIntegerField(default=0)
+    # Huella del archivo: la app la revisa antes de instalar (descarga dañada o cambiada = no se instala).
+    sha256 = models.CharField(max_length=64, blank=True)
+    obligatoria = models.BooleanField(default=False)
+    notas = models.TextField('Qué cambió', blank=True)
+    subido = models.DateTimeField(auto_now_add=True)
+    subido_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'versiones_app'
+        ordering = ['-codigo']
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'codigo'], name='version_app_unica_por_junta'),
+        ]
+
+    def __str__(self):
+        return f'{self.junta} v{self.nombre} ({self.codigo})'
+
+
+URL_BANECO = 'https://apimkt.baneco.com.bo/ApiGateway/'
+
+
+class BancoJunta(models.Model):
+    """Datos del banco de una junta. Contraseña, llave y cuenta van cifradas."""
+
+    BANCO_CHOICES = [('economico', 'Banco Económico')]
+
+    junta = models.OneToOneField(Junta, on_delete=models.CASCADE, related_name='banco')
+    banco = models.CharField(max_length=20, choices=BANCO_CHOICES, default='economico')
+    url = models.URLField('Dirección de la API', default=URL_BANECO)
+    usuario = models.CharField(max_length=100, blank=True)
+    clave_cifrada = models.TextField(blank=True, editable=False)
+    llave_cifrada = models.TextField(blank=True, editable=False)
+    cuenta_cifrada = models.TextField(blank=True, editable=False)
+    # Algunos usuarios del banco piden la contraseña cifrada con la llave;
+    # "Probar conexión" lo descubre solo.
+    cifrar_clave = models.BooleanField(default=False, editable=False)
+    token_cifrado = models.TextField(blank=True, editable=False)
+    token_vence = models.DateTimeField(null=True, blank=True, editable=False)
+    ultimo_error = models.CharField(max_length=300, blank=True, editable=False)
+    probado_en = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        db_table = 'bancos_junta'
+
+    def __str__(self):
+        return f'{self.get_banco_display()} ({self.junta})'
+
+    clave = property(lambda self: cifrado.descifrar(self.clave_cifrada))
+    llave = property(lambda self: cifrado.descifrar(self.llave_cifrada))
+    cuenta = property(lambda self: cifrado.descifrar(self.cuenta_cifrada))
+    token = property(lambda self: cifrado.descifrar(self.token_cifrado))
+
+    @property
+    def cuenta_oculta(self):
+        c = self.cuenta
+        return f'•••{c[-3:]}' if c else ''
+
+    @property
+    def configurado(self):
+        return bool(self.usuario and self.clave and self.llave and self.cuenta and self.url)
+
+
+class QRBanco(DeJunta):
+    """Un QR del banco por el monto de un recibo, esperando que el socio lo pague."""
+
+    ESPERANDO, PAGADO, VENCIDO = 'esperando', 'pagado', 'vencido'
+    ESTADO_CHOICES = [(ESPERANDO, 'Esperando el pago'), (PAGADO, 'Pagado'), (VENCIDO, 'Vencido')]
+
+    recibo = models.ForeignKey(Cobro, on_delete=models.CASCADE, related_name='qrs_banco')
+    monto = models.DecimalField(max_digits=10, decimal_places=2)
+    transaccion = models.CharField('N° de transacción enviado al banco', max_length=40, blank=True)
+    qr_id = models.CharField('Id del QR en el banco', max_length=100, blank=True)
+    imagen = models.TextField(blank=True, help_text='Imagen del QR (PNG en base64) que devuelve el banco.')
+    estado = models.CharField(max_length=10, choices=ESTADO_CHOICES, default=ESPERANDO)
+    creado = models.DateTimeField(default=timezone.now)
+    vence = models.DateTimeField()
+    creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+    ultimo_chequeo = models.DateTimeField(null=True, blank=True)
+    confirmado_en = models.DateTimeField(null=True, blank=True)
+    pagador = models.CharField(max_length=150, blank=True)
+    documento_pagador = models.CharField(max_length=40, blank=True)
+    monto_pagado = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    pago = models.OneToOneField(Pago, on_delete=models.SET_NULL, null=True, blank=True, related_name='qr_banco')
+    # El banco confirmó el pago, pero el recibo ya estaba pagado (por ejemplo,
+    # en efectivo en oficina): no se registra otro pago y la junta lo arregla.
+    duplicado = models.BooleanField(default=False)
+    duplicado_resuelto = models.BooleanField(default=False)
+
+    JUNTA_DESDE = ('recibo',)
+
+    class Meta:
+        db_table = 'qrs_banco'
+        ordering = ['-creado']
+
+    def __str__(self):
+        return f'QR banco Bs {self.monto} ({self.get_estado_display()})'
+
+
+# =============================================================
 # EGRESOS — en qué gasta el comité (sueldos, limpieza, repuestos...)
 # =============================================================
 
-class CategoriaEgreso(models.Model):
-    nombre = models.CharField(max_length=80, unique=True, verbose_name="Nombre")
+class CategoriaEgreso(DeJunta):
+    nombre = models.CharField(max_length=80, verbose_name="Nombre")
     # Una categoría con egresos no se borra (se perdería el historial):
     # se desactiva y deja de aparecer al registrar egresos nuevos.
     activo = models.BooleanField(default=True, verbose_name="Activa")
@@ -1011,12 +1452,15 @@ class CategoriaEgreso(models.Model):
         verbose_name = "Categoría de egreso"
         verbose_name_plural = "Categorías de egreso"
         ordering = ['nombre']
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'nombre'], name='cat_egreso_unica_por_junta'),
+        ]
 
     def __str__(self):
         return self.nombre
 
 
-class Egreso(models.Model):
+class Egreso(DeJunta):
     fecha = models.DateField(default=timezone.localdate, verbose_name="Fecha del gasto")
     categoria = models.ForeignKey(
         CategoriaEgreso,
@@ -1067,8 +1511,8 @@ class Egreso(models.Model):
 # afiliaciones (venta de materiales sobrantes, donaciones, alquileres...)
 # =============================================================
 
-class CategoriaIngreso(models.Model):
-    nombre = models.CharField(max_length=80, unique=True, verbose_name="Nombre")
+class CategoriaIngreso(DeJunta):
+    nombre = models.CharField(max_length=80, verbose_name="Nombre")
     # Igual que en egresos: una categoría usada no se borra, se desactiva.
     activo = models.BooleanField(default=True, verbose_name="Activa")
 
@@ -1077,12 +1521,15 @@ class CategoriaIngreso(models.Model):
         verbose_name = "Categoría de ingreso"
         verbose_name_plural = "Categorías de ingreso"
         ordering = ['nombre']
+        constraints = [
+            models.UniqueConstraint(fields=['junta', 'nombre'], name='cat_ingreso_unica_por_junta'),
+        ]
 
     def __str__(self):
         return self.nombre
 
 
-class IngresoExtra(models.Model):
+class IngresoExtra(DeJunta):
     METODO_CHOICES = [
         ('efectivo', 'Efectivo'),
         ('qr', 'QR'),
@@ -1134,10 +1581,202 @@ class IngresoExtra(models.Model):
 
 
 # =============================================================
+# CONTROL DE ASISTENCIA — reuniones y trabajos comunales
+# (solo juntas con la función 'asistencia'; ver views_asistencia.py)
+#
+#   - El admin o el tesorero crea el evento con su hora, tolerancia y multas.
+#   - En la puerta escanea el QR del carnet (o de la app) al entrar y al salir.
+#     Puede venir cualquier familiar: basta con una persona por socio.
+#   - Al cerrar el evento, el que no vino queda con falta y se crean las
+#     multas: se suman al próximo recibo de agua o se cobran aparte.
+# =============================================================
+
+class EventoAsistencia(DeJunta):
+    REUNION, TRABAJO = 'reunion', 'trabajo'
+    TIPO_CHOICES = [(REUNION, 'Reunión / asamblea'), (TRABAJO, 'Trabajo comunal')]
+    ABIERTO, CERRADO = 'abierto', 'cerrado'
+    ESTADO_CHOICES = [(ABIERTO, 'Abierto'), (CERRADO, 'Cerrado')]
+
+    tipo = models.CharField(max_length=10, choices=TIPO_CHOICES, default=REUNION)
+    titulo = models.CharField('Título', max_length=150)
+    fecha = models.DateField(default=timezone.localdate)
+    hora_inicio = models.TimeField('Hora de inicio')
+    hora_fin = models.TimeField('Hora de fin', null=True, blank=True)
+    lugar = models.CharField(max_length=150, blank=True)
+    tolerancia = models.PositiveSmallIntegerField('Tolerancia (minutos)', default=15)
+    multa_falta = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    multa_atraso = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    multas_en = models.CharField(max_length=10, choices=Junta.MULTAS_EN_CHOICES, default=Junta.MULTAS_EN_RECIBO)
+    estado = models.CharField(max_length=10, choices=ESTADO_CHOICES, default=ABIERTO)
+    creado = models.DateTimeField(auto_now_add=True)
+    creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+    cerrado_en = models.DateTimeField(null=True, blank=True)
+    cerrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+
+    class Meta:
+        db_table = 'eventos_asistencia'
+        ordering = ['-fecha', '-hora_inicio']
+
+    def __str__(self):
+        return f'{self.titulo} ({self.fecha:%d/%m/%Y})'
+
+    @property
+    def abierto(self):
+        return self.estado == self.ABIERTO
+
+    def limite_atraso(self):
+        """Hasta esta hora se entra sin atraso (inicio + tolerancia)."""
+        inicio = timezone.make_aware(datetime.combine(self.fecha, self.hora_inicio))
+        return inicio + timedelta(minutes=self.tolerancia)
+
+
+class Asistencia(DeJunta):
+    """Un socio en un evento: a qué hora entró y salió, y cómo quedó."""
+
+    PRESENTE, ATRASO, FALTA, JUSTIFICADO = 'presente', 'atraso', 'falta', 'justificado'
+    ESTADO_CHOICES = [(PRESENTE, 'Presente'), (ATRASO, 'Atraso'),
+                      (FALTA, 'Falta'), (JUSTIFICADO, 'Justificado')]
+
+    evento = models.ForeignKey(EventoAsistencia, on_delete=models.CASCADE, related_name='asistencias')
+    socio = models.ForeignKey(Socio, on_delete=models.CASCADE, related_name='asistencias')
+    entrada = models.DateTimeField(null=True, blank=True)
+    salida = models.DateTimeField(null=True, blank=True)
+    estado = models.CharField(max_length=12, choices=ESTADO_CHOICES, default=PRESENTE)
+    # Marcado a mano (olvidó el carnet y el celular) en vez de escaneado.
+    manual = models.BooleanField(default=False)
+    marcado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+    observacion = models.CharField(max_length=255, blank=True)
+
+    JUNTA_DESDE = ('evento', 'socio')
+
+    class Meta:
+        db_table = 'asistencias'
+        ordering = ['socio__nombre_completo']
+        constraints = [
+            models.UniqueConstraint(fields=['evento', 'socio'], name='asistencia_unica_por_evento'),
+        ]
+
+    def __str__(self):
+        return f'{self.socio} - {self.get_estado_display()}'
+
+
+class MultaAsistencia(DeJunta):
+    """
+    Multa por faltar o llegar tarde. Si la junta la suma al recibo, queda
+    "pendiente" hasta que se genera el próximo recibo de agua del socio. Si se
+    cobra aparte, se paga en oficina y se registra como ingreso extra.
+    """
+    FALTA, ATRASO = 'falta', 'atraso'
+    MOTIVO_CHOICES = [(FALTA, 'Falta'), (ATRASO, 'Atraso')]
+    PENDIENTE, EN_RECIBO, PAGADA, ANULADA = 'pendiente', 'en_recibo', 'pagada', 'anulada'
+    ESTADO_CHOICES = [(PENDIENTE, 'Pendiente'), (EN_RECIBO, 'En recibo de agua'),
+                      (PAGADA, 'Pagada'), (ANULADA, 'Anulada')]
+
+    socio = models.ForeignKey(Socio, on_delete=models.CASCADE, related_name='multas_asistencia')
+    evento = models.ForeignKey(EventoAsistencia, on_delete=models.CASCADE, related_name='multas')
+    asistencia = models.OneToOneField(Asistencia, on_delete=models.CASCADE, related_name='multa')
+    motivo = models.CharField(max_length=10, choices=MOTIVO_CHOICES)
+    monto = models.DecimalField(max_digits=10, decimal_places=2)
+    destino = models.CharField(max_length=10, choices=Junta.MULTAS_EN_CHOICES)
+    estado = models.CharField(max_length=10, choices=ESTADO_CHOICES, default=PENDIENTE)
+    recibo = models.ForeignKey(Cobro, on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='multas_de_asistencia')
+    creado = models.DateTimeField(auto_now_add=True)
+    pagada_en = models.DateTimeField(null=True, blank=True)
+    metodo_pago = models.CharField(max_length=20, blank=True)
+    cobrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+    ingreso = models.OneToOneField(IngresoExtra, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='multa_asistencia')
+    motivo_anulacion = models.CharField(max_length=255, blank=True)
+
+    JUNTA_DESDE = ('evento', 'socio')
+
+    class Meta:
+        db_table = 'multas_asistencia'
+        ordering = ['-creado']
+
+    def __str__(self):
+        return f'Multa {self.get_motivo_display()} Bs {self.monto} - {self.socio}'
+
+    @property
+    def descripcion(self):
+        return f'{self.get_motivo_display()}: {self.evento.titulo} ({self.evento.fecha:%d/%m/%Y})'
+
+    @classmethod
+    def cargar_en_recibo(cls, cobro):
+        """Suma al recibo recién creado las multas que esperan el próximo recibo del socio."""
+        multas = list(cls.todos.filter(socio_id=cobro.socio_id, destino=Junta.MULTAS_EN_RECIBO,
+                                       estado=cls.PENDIENTE))
+        if not multas:
+            return
+        cobro.multas_asistencia += sum((m.monto for m in multas), Decimal('0.00'))
+        cobro.save()
+        cls.todos.filter(pk__in=[m.pk for m in multas]).update(estado=cls.EN_RECIBO, recibo=cobro)
+
+    def anular(self, motivo=''):
+        """
+        Quita la multa (justificado o error). Si ya estaba en un recibo sin
+        pagar, se resta de ese recibo. Una multa ya pagada no se anula.
+        """
+        if self.estado == self.PAGADA:
+            raise ValidationError('La multa ya está pagada.')
+        if self.estado == self.EN_RECIBO and self.recibo_id:
+            recibo = Cobro.todos.get(pk=self.recibo_id)
+            if recibo.estado_pago == 'Cancelado':
+                raise ValidationError('El recibo con esta multa ya está pagado.')
+            recibo.multas_asistencia = max(recibo.multas_asistencia - self.monto, Decimal('0.00'))
+            recibo.save()
+        self.estado = self.ANULADA
+        self.motivo_anulacion = motivo[:255]
+        self.save()
+
+
+class QRBancoMulta(DeJunta):
+    """
+    QR del banco para pagar desde la app una multa de asistencia que se cobra
+    aparte. Funciona igual que QRBanco (pagos_banco.py), pero sin recibo:
+    al confirmarse, la multa queda pagada y entra como ingreso extra.
+    """
+    ESPERANDO, PAGADO, VENCIDO = QRBanco.ESPERANDO, QRBanco.PAGADO, QRBanco.VENCIDO
+    ESTADO_CHOICES = QRBanco.ESTADO_CHOICES
+
+    multa = models.ForeignKey(MultaAsistencia, on_delete=models.CASCADE, related_name='qrs_banco')
+    monto = models.DecimalField(max_digits=10, decimal_places=2)
+    transaccion = models.CharField(max_length=40, blank=True)
+    qr_id = models.CharField(max_length=100, blank=True)
+    imagen = models.TextField(blank=True)
+    estado = models.CharField(max_length=10, choices=ESTADO_CHOICES, default=ESPERANDO)
+    creado = models.DateTimeField(default=timezone.now)
+    vence = models.DateTimeField()
+    creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+    ultimo_chequeo = models.DateTimeField(null=True, blank=True)
+    confirmado_en = models.DateTimeField(null=True, blank=True)
+    pagador = models.CharField(max_length=150, blank=True)
+    documento_pagador = models.CharField(max_length=40, blank=True)
+    monto_pagado = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    # El banco cobró una multa que ya estaba pagada o anulada: la junta lo arregla.
+    duplicado = models.BooleanField(default=False)
+
+    JUNTA_DESDE = ('multa',)
+
+    class Meta:
+        db_table = 'qrs_banco_multas'
+        ordering = ['-creado']
+
+    def __str__(self):
+        return f'QR banco multa Bs {self.monto} ({self.get_estado_display()})'
+
+
+# =============================================================
 # BITÁCORA / AUDITORÍA — quién crea, edita o elimina qué
 # =============================================================
 
-class Bitacora(models.Model):
+class Bitacora(DeJunta):
     ACCION_CREAR = 'CREAR'
     ACCION_EDITAR = 'EDITAR'
     ACCION_ELIMINAR = 'ELIMINAR'
@@ -1182,6 +1821,9 @@ class Bitacora(models.Model):
         verbose_name_plural = "Bitácora"
         ordering = ['-fecha']
 
+    # Sin junta activa (ej. un comando), la acción queda en la junta del usuario.
+    JUNTA_DESDE = ('usuario',)
+
     def __str__(self):
         return f"[{self.fecha:%d/%m/%Y %H:%M}] {self.usuario_nombre or 'Sistema'} — {self.get_accion_display()} — {self.modelo}"
 
@@ -1193,7 +1835,11 @@ def registrar_bitacora(accion, modelo, objeto_id='', objeto_repr='', detalles=''
     directamente desde una vista.
     """
     usuario = usuario or get_usuario_actual()
+    junta_id = tenant.junta_actual_id() or getattr(usuario, 'junta_id', None)
+    if not junta_id:
+        return  # acción del dueño del SaaS fuera de una junta: no hay bitácora a la que ir
     Bitacora.objects.create(
+        junta_id=junta_id,
         usuario=usuario if (usuario and getattr(usuario, 'is_authenticated', False)) else None,
         usuario_nombre=usuario.get_full_name() or usuario.username if (usuario and getattr(usuario, 'is_authenticated', False)) else 'Sistema',
         accion=accion,
@@ -1220,7 +1866,12 @@ def _registrar_desde_signal(sender, instance, accion):
                     cambios.append(f"{campo}: '{valor_viejo}' → '{valor_nuevo}'")
             detalles = '\n'.join(cambios) if cambios else 'No se detectaron cambios en los campos.'
 
+    junta_id = (getattr(instance, 'junta_id', None) or tenant.junta_actual_id()
+                or getattr(usuario, 'junta_id', None))
+    if not junta_id:
+        return  # registro del dueño del SaaS (ej. su propio usuario): no es de ninguna junta
     Bitacora.objects.create(
+        junta_id=junta_id,
         usuario=usuario if usuario else None,
         usuario_nombre=(usuario.get_full_name() or usuario.username) if usuario else 'Sistema',
         accion=accion,
@@ -1257,7 +1908,7 @@ def _handler_pre_save(sender, instance, **kwargs):
     if not instance.pk:
         return  # Es una creación nueva, no hay "antes" que comparar
     try:
-        anterior = sender.objects.get(pk=instance.pk)
+        anterior = sender._base_manager.get(pk=instance.pk)
     except sender.DoesNotExist:
         return
     instance._bitacora_valores_antes = _serializar_valores_modelo(anterior)

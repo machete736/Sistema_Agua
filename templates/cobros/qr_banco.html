@@ -1,0 +1,74 @@
+{% extends 'base.html' %}
+
+{% block title %}QR del banco · Recibo N° {{ cobro.numero_recibo }}{% endblock %}
+{% block page_title %}Cobrar con QR del banco{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'cobros_lista' %}">Cobros</a></li>
+  <li class="breadcrumb-item"><a href="{% url 'cobro_detalle' cobro.pk %}">N° {{ cobro.numero_recibo }}</a></li>
+  <li class="breadcrumb-item active">QR del banco</li>
+{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-6 col-lg-5">
+    <div class="card card-outline card-primary text-center">
+      <div class="card-body">
+        <h5 class="mb-1">{{ cobro.socio.nombre_completo }}</h5>
+        <div class="text-muted mb-2">Recibo N° {{ cobro.numero_recibo }}{% if cobro.lectura %} · {{ cobro.lectura.periodo_nombre }}{% endif %}</div>
+        <div class="display-4 font-weight-bold text-primary mb-2">Bs {{ qr.monto }}</div>
+
+        <div id="zona-qr">
+          <img src="data:image/png;base64,{{ qr.imagen }}" alt="QR del banco" class="img-fluid" style="max-width:320px">
+          <p class="text-muted mt-2 mb-0"><i class="fas fa-mobile-alt mr-1"></i> El socio lo escanea con la app de su banco.</p>
+          <p class="small text-muted">Vale hasta las 23:59 de hoy.</p>
+          <div id="esperando" class="text-warning"><span class="spinner-border spinner-border-sm mr-1"></span> Esperando el pago…</div>
+        </div>
+
+        <div id="pagado" class="d-none">
+          <i class="fas fa-check-circle text-success" style="font-size:5rem"></i>
+          <h3 class="text-success mt-2">¡Pago confirmado por el banco!</h3>
+          <p id="pagador" class="text-muted"></p>
+          <a href="{% url 'cobro_imprimir_termico' cobro.pk %}" target="_blank" class="btn btn-outline-secondary">🖨️ Imprimir ticket</a>
+        </div>
+
+        <div id="aviso" class="alert alert-warning small mt-3 d-none"></div>
+      </div>
+      <div class="card-footer">
+        <a href="{% url 'cobro_detalle' cobro.pk %}" class="btn btn-link">Volver al recibo</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  // Pregunta cada 4 segundos si el banco ya confirmó el pago.
+  (function () {
+    var url = "{% url 'cobro_banco_estado' qr.pk %}";
+    var timer = setInterval(revisar, 4000);
+    function revisar() {
+      fetch(url, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var aviso = document.getElementById('aviso');
+          if (d.error) { aviso.textContent = d.error; aviso.classList.remove('d-none'); clearInterval(timer); return; }
+          if (d.aviso) { aviso.textContent = 'El banco no respondió: ' + d.aviso; aviso.classList.remove('d-none'); }
+          else { aviso.classList.add('d-none'); }
+          if (d.pagado) {
+            clearInterval(timer);
+            document.getElementById('zona-qr').classList.add('d-none');
+            document.getElementById('pagado').classList.remove('d-none');
+            document.getElementById('pagador').textContent = (d.pagador ? 'Pagó: ' + d.pagador : '') +
+              (d.duplicado ? ' — OJO: el recibo ya estaba pagado, quedó como pago duplicado.' : '');
+          } else if (d.estado === 'vencido') {
+            clearInterval(timer);
+            document.getElementById('esperando').textContent = 'El QR venció. Vuelve al recibo para generar otro.';
+          }
+        })
+        .catch(function () { /* sin internet un momento: se reintenta en la próxima vuelta */ });
+    }
+  })();
+</script>
+{% endblock %}

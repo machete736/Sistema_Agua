@@ -11,10 +11,32 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 
-from .models import Socio, Medidor, Tarifa, Lectura, Cobro, Pago, CategoriaEgreso, Egreso
+from . import tenant
+from .models import Socio, Medidor, Tarifa, Lectura, Cobro, Pago, CategoriaEgreso, Egreso, Junta
 from .serializers import ReciboSocioSerializer
 
 Usuario = get_user_model()
+
+
+class TestJunta(TestCase):
+    """
+    Base de las pruebas: cada prueba corre dentro de una junta (como en el
+    sistema real), así los registros que crea quedan en esa junta.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.junta = Junta.objects.create(nombre='Junta de Prueba', slug='prueba',
+                                         app_legado=True, ocr_lecturas=True)
+        cls.junta.crear_categorias_iniciales()
+
+    def run(self, result=None):
+        token = tenant.activar(getattr(self, 'junta', None))
+        try:
+            return super().run(result)
+        finally:
+            tenant.desactivar(token)
 
 
 def imagen_png():
@@ -24,7 +46,7 @@ def imagen_png():
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-class PagoEnRevisionTests(TestCase):
+class PagoEnRevisionTests(TestJunta):
     """Pago por QR desde la app: En Revision -> aprobado / rechazado por el tesorero."""
 
     def setUp(self):
@@ -178,7 +200,7 @@ class PagoEnRevisionTests(TestCase):
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
 
-class TelefonoSocioTests(TestCase):
+class TelefonoSocioTests(TestJunta):
     """Teléfono del socio: Bolivia sin código, otros países con su código."""
 
     def setUp(self):
@@ -216,7 +238,7 @@ class TelefonoSocioTests(TestCase):
         self.assertEqual(respuesta.context['tel_numero'], '91123456789')
 
 
-class LecturaOdometroTests(TestCase):
+class LecturaOdometroTests(TestJunta):
     """Interpretación del odómetro: 7 dígitos, los 2 últimos son decimales."""
 
     SERIE = 'A18S801878'
@@ -256,7 +278,7 @@ class LecturaOdometroTests(TestCase):
         self.assertIsNone(self.leer('A18S801878\n1.5 m3/h\n5 4 3', anterior=0, techo=None))
 
 
-class DetalleSocioTests(TestCase):
+class DetalleSocioTests(TestJunta):
     """La ficha del socio debe abrir aunque el socio ya tenga cobros."""
 
     def test_detalle_de_socio_con_cobros_carga(self):
@@ -276,7 +298,7 @@ class DetalleSocioTests(TestCase):
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-class DatosDePruebaTests(TestCase):
+class DatosDePruebaTests(TestJunta):
     """Comandos crear_datos_prueba / eliminar_datos_prueba."""
 
     def setUp(self):
@@ -324,7 +346,7 @@ class DatosDePruebaTests(TestCase):
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-class EgresosTests(TestCase):
+class EgresosTests(TestJunta):
     """Gastos del comité: registro, anulación, permisos y balance."""
 
     def setUp(self):
@@ -588,7 +610,7 @@ class PagoAprobadoRechazadoPorAdminTests(PagoEnRevisionTests.__base__):
         self.assertEqual(datos['comprobante_url'], '')
 
 
-class LecturaEditarTests(TestCase):
+class LecturaEditarTests(TestJunta):
     """Corrección de lecturas mal escritas (solo el administrador)."""
 
     def setUp(self):
@@ -673,7 +695,7 @@ class LecturaEditarTests(TestCase):
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-class BuscadoresYHistorialTests(TestCase):
+class BuscadoresYHistorialTests(TestJunta):
     """Buscador de lecturas/pagos, historial por medidor y fotos que ya no existen."""
 
     def setUp(self):
@@ -750,7 +772,7 @@ class BuscadoresYHistorialTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
 
 
-class LecturaBloqueadaLlevaARechazarTests(TestCase):
+class LecturaBloqueadaLlevaARechazarTests(TestJunta):
     """Si la lectura no se puede corregir por un pago aprobado, hay botón directo al pago."""
 
     def setUp(self):
@@ -785,7 +807,7 @@ class LecturaBloqueadaLlevaARechazarTests(TestCase):
         self.assertRedirects(respuesta, reverse('cobro_detalle', args=[self.lectura.recibo.pk]))
 
 
-class TicketTermicoTests(TestCase):
+class TicketTermicoTests(TestJunta):
     """Lo que se ve en pantalla debe ser exactamente lo que se manda a la impresora."""
 
     def setUp(self):
@@ -828,7 +850,7 @@ class TicketTermicoTests(TestCase):
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-class IngresosExtraTests(TestCase):
+class IngresosExtraTests(TestJunta):
     """Ingresos extra: registro, anulación, permisos y que sumen en todos los reportes."""
 
     def setUp(self):
@@ -933,7 +955,7 @@ class IngresosExtraTests(TestCase):
         self.assertEqual([c.value for c in wb['Ingresos Extra'][1]][:3], ['fecha', 'categoria', 'descripcion'])
 
 
-class ReconexionAutomaticaTests(TestCase):
+class ReconexionAutomaticaTests(TestJunta):
     """3 cobros sin pagar -> se suma la reconexión una sola vez al 3.er cobro impago."""
 
     def setUp(self):

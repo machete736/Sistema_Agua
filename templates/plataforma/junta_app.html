@@ -1,0 +1,89 @@
+{% extends 'plataforma/base.html' %}
+
+{% block title %}App · {{ junta.nombre }}{% endblock %}
+{% block page_title %}App de {{ junta.nombre }}{% endblock %}
+
+{% block content %}
+{% if junta.app_legado %}
+<div class="alert alert-info">
+  Esta junta usa la app antigua (la de Paraíso), que no revisa actualizaciones. Lo que subas aquí solo lo verán
+  las apps armadas con <code>app_juntas</code>.
+</div>
+{% endif %}
+
+<div class="row">
+  <div class="col-lg-5">
+    <form method="post" enctype="multipart/form-data" class="card card-outline card-primary" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').innerText='Subiendo... (puede tardar)';">
+      {% csrf_token %}
+      <div class="card-header"><h3 class="card-title"><i class="fas fa-upload mr-1"></i> Subir versión nueva</h3></div>
+      <div class="card-body">
+        <ol class="small text-muted pl-3">
+          <li>En <code>app_juntas/pubspec.yaml</code> sube la versión (ej. <code>1.0.1+2</code>: el número después del <code>+</code> siempre aumenta).</li>
+          <li>Compila: <code>.\compilar_junta.ps1 -Junta {{ junta.slug }} -Nombre "{{ junta.nombre }}"</code></li>
+          <li>Sube aquí <code>apk\{{ junta.slug }}.apk</code>. La versión se lee del archivo.</li>
+        </ol>
+        <div class="form-group">
+          <label>Archivo APK</label>
+          <input type="file" name="apk" accept=".apk" class="form-control-file" required>
+        </div>
+        <div class="form-group">
+          <label>Qué cambió (lo verán los socios)</label>
+          <textarea name="notas" rows="3" class="form-control" placeholder="Ej.: Mejoras de seguridad y pago de multas con QR."></textarea>
+        </div>
+        <div class="custom-control custom-switch mb-2">
+          <input type="checkbox" class="custom-control-input" id="obligatoria" name="obligatoria">
+          <label class="custom-control-label" for="obligatoria">Obligatoria: no podrán usar la app hasta actualizar</label>
+        </div>
+        <small class="text-muted d-block">Si no es obligatoria, se les ofrece y pueden dejarlo para después.</small>
+      </div>
+      <div class="card-footer"><button class="btn btn-primary"><i class="fas fa-upload mr-1"></i> Subir</button></div>
+    </form>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title"><i class="fas fa-link mr-1"></i> Enlace de descarga</h3></div>
+      <div class="card-body">
+        {% if ultima %}
+          <p class="mb-1">Manda este enlace por WhatsApp para instalar la app (siempre baja la última versión):</p>
+          <div class="input-group">
+            <input type="text" class="form-control" value="{{ enlace }}" readonly id="enlace">
+            <div class="input-group-append">
+              <button class="btn btn-outline-secondary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('enlace').value); this.innerText='Copiado';">Copiar</button>
+            </div>
+          </div>
+          <small class="text-muted">Última: v{{ ultima.nombre }} ({{ ultima.codigo }}) · mínima obligatoria: {% if minima %}{{ minima }}{% else %}ninguna{% endif %}</small>
+        {% else %}
+          <p class="text-muted mb-0">Todavía no se subió ninguna versión.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Versiones subidas</h3></div>
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Versión</th><th>Subida</th><th>Tamaño</th><th>Tipo</th><th></th></tr></thead>
+          <tbody>
+            {% for v in versiones %}
+            <tr>
+              <td><strong>{{ v.nombre }}</strong> <small class="text-muted">({{ v.codigo }})</small>{% if v.notas %}<br><small class="text-muted">{{ v.notas|linebreaksbr }}</small>{% endif %}</td>
+              <td>{{ v.subido|date:"d/m/Y H:i" }}</td>
+              <td>{% if v.apk %}{{ v.tamano|filesizeformat }}{% else %}<small class="text-muted">archivo borrado</small>{% endif %}</td>
+              <td>{% if v.obligatoria %}<span class="badge badge-danger">Obligatoria</span>{% else %}<span class="badge badge-secondary">Opcional</span>{% endif %}</td>
+              <td class="text-right">
+                <form method="post" action="{% url 'plataforma_junta_app_obligatoria' junta.pk v.pk %}" onsubmit="return confirm('¿Cambiar esta versión a {% if v.obligatoria %}opcional{% else %}obligatoria{% endif %}?');">
+                  {% csrf_token %}<button class="btn btn-xs btn-outline-secondary">{% if v.obligatoria %}Hacer opcional{% else %}Hacer obligatoria{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Sin versiones.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

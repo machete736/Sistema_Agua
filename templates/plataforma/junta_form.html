@@ -1,0 +1,167 @@
+{% extends 'plataforma/base.html' %}
+
+{% block title %}{% if nueva %}Nueva junta{% else %}{{ junta.nombre }}{% endif %}{% endblock %}
+{% block page_title %}{% if nueva %}Nueva junta{% else %}Editar: {{ junta.nombre }}{% endif %}{% endblock %}
+
+{% block content %}
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  <div class="row">
+    <div class="col-lg-7">
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Datos de la junta</h3></div>
+        <div class="card-body">
+          <div class="form-group">
+            <label>Nombre de la junta *</label>
+            <input name="nombre" class="form-control" required value="{{ junta.nombre }}" placeholder='Junta Vecinal "Los Pinos"'>
+            <small class="text-muted">Aparece en el panel, los reportes y los tickets.</small>
+          </div>
+          <div class="form-group">
+            <label>Nombre del comité</label>
+            <input name="nombre_comite" class="form-control" value="{{ junta.nombre_comite }}">
+          </div>
+          <div class="form-group">
+            <label>Dirección de ingreso *</label>
+            <div class="input-group">
+              <div class="input-group-prepend"><span class="input-group-text">{{ request.scheme }}://{{ request.get_host }}/</span></div>
+              <input name="slug" class="form-control" value="{{ junta.slug }}" placeholder="los-pinos">
+            </div>
+            <small class="text-muted">Solo minúsculas, números y guiones. Si la dejas vacía se arma con el nombre.
+              {% if not nueva %}<strong>Ojo:</strong> si la cambias, la app móvil de esta junta deja de funcionar hasta actualizarla.{% endif %}</small>
+          </div>
+          <div class="form-row">
+            <div class="form-group col-md-6">
+              <label>Teléfono de la junta</label>
+              <input name="telefono" class="form-control" value="{{ junta.telefono }}">
+            </div>
+            <div class="form-group col-md-6">
+              <label>Dirección física</label>
+              <input name="direccion" class="form-control" value="{{ junta.direccion }}">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Contacto (solo lo ves tú)</label>
+            <input name="contacto" class="form-control" value="{{ junta.contacto }}" placeholder="Presidente: Juan Pérez · 70000000">
+          </div>
+          <div class="form-group">
+            <label>Logo</label>
+            {% if junta.logo %}
+              <div class="mb-2"><img src="{{ junta.logo.url }}" alt="" style="max-height:70px"></div>
+              <div class="custom-control custom-checkbox mb-2">
+                <input type="checkbox" class="custom-control-input" id="quitar_logo" name="quitar_logo">
+                <label class="custom-control-label" for="quitar_logo">Quitar el logo</label>
+              </div>
+            {% endif %}
+            <input type="file" name="logo" accept="image/*" class="form-control-file">
+          </div>
+
+          {% if not nueva %}
+            <hr>
+            <div class="custom-control custom-switch mb-2">
+              <input type="checkbox" class="custom-control-input" id="activa" name="activa" {% if junta.activa %}checked{% endif %}>
+              <label class="custom-control-label" for="activa"><strong>Junta activa</strong></label>
+              <div><small class="text-muted">Si la desactivas (por ejemplo, por falta de pago), nadie de la junta puede entrar
+                ni al panel ni a la app. Sus datos no se borran.</small></div>
+            </div>
+            <div class="custom-control custom-switch">
+              <input type="checkbox" class="custom-control-input" id="app_legado" name="app_legado" {% if junta.app_legado %}checked{% endif %}>
+              <label class="custom-control-label" for="app_legado">Los socios entran a la app con el CI solo (app antigua)</label>
+              <div><small class="text-muted">Solo para Paraíso, cuya app instalada no envía la junta. Las juntas nuevas lo dejan apagado.</small></div>
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-5">
+      <div class="card card-outline card-info">
+        <div class="card-header"><h3 class="card-title">Qué puede usar la junta</h3></div>
+        <div class="card-body">
+          <div class="custom-control custom-switch mb-2">
+            <input type="checkbox" class="custom-control-input" id="app_movil" name="app_movil" {% if junta.app_movil %}checked{% endif %}>
+            <label class="custom-control-label" for="app_movil">App móvil para los socios</label>
+          </div>
+          <div class="custom-control custom-switch mb-3">
+            <input type="checkbox" class="custom-control-input" id="ocr_lecturas" name="ocr_lecturas" {% if junta.ocr_lecturas %}checked{% endif %}>
+            <label class="custom-control-label" for="ocr_lecturas">Lectura del medidor con la cámara (OCR)</label>
+          </div>
+          <div class="custom-control custom-switch mb-3">
+            <input type="checkbox" class="custom-control-input" id="asistencia" name="asistencia" {% if junta.asistencia %}checked{% endif %}>
+            <label class="custom-control-label" for="asistencia">Control de asistencia (reuniones y trabajos, con QR y foto)</label>
+          </div>
+          <label class="mb-1">Cobro por QR</label>
+          {% for valor, texto in cobros_qr %}
+            <div class="custom-control custom-radio">
+              <input type="radio" class="custom-control-input" id="cobro_{{ valor }}" name="cobro_qr" value="{{ valor }}" {% if junta.cobro_qr == valor %}checked{% endif %}>
+              <label class="custom-control-label" for="cobro_{{ valor }}">{{ texto }}</label>
+            </div>
+          {% endfor %}
+          <small class="text-muted d-block mt-2">El efectivo en oficina se puede cobrar siempre. Si la cambias de manual a banco,
+            los comprobantes que ya estaban enviados se siguen revisando como antes.</small>
+          {% if not nueva and junta.cobro_qr == 'banco' %}
+            <a href="{% url 'plataforma_junta_banco' junta.pk %}" class="btn btn-sm {% if banco_listo %}btn-outline-success{% else %}btn-warning{% endif %} mt-2">
+              <i class="fas fa-university mr-1"></i> Datos del banco{% if not banco_listo %} (faltan){% endif %}
+            </a>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="card card-outline card-success">
+        <div class="card-header"><h3 class="card-title">Ubicación de las casas</h3></div>
+        <div class="card-body">
+          <label class="mb-1">Las casas se ubican por</label>
+          {% for valor, texto in ubicaciones %}
+            <div class="custom-control custom-radio">
+              <input type="radio" class="custom-control-input" id="ubicacion_{{ valor }}" name="ubicacion" value="{{ valor }}" {% if junta.ubicacion == valor %}checked{% endif %}>
+              <label class="custom-control-label" for="ubicacion_{{ valor }}">{{ texto }}</label>
+            </div>
+          {% endfor %}
+          <small class="text-muted d-block">Solo cambia los nombres en pantalla; los datos no se tocan.</small>
+
+        </div>
+      </div>
+
+      {% if nueva %}
+        <div class="card card-outline card-primary">
+          <div class="card-header"><h3 class="card-title">Administrador de la junta</h3></div>
+          <div class="card-body">
+            <p class="text-muted small">Es quien entra primero y crea a los demás usuarios (tesorero, lector), la tarifa y los socios.</p>
+            <div class="form-group">
+              <label>Usuario *</label>
+              <input name="admin_usuario" class="form-control" required value="{{ admin_usuario }}" autocomplete="off">
+              <small class="text-muted">Único en todo el sistema (no puede repetirse con otra junta).</small>
+            </div>
+            <div class="form-group">
+              <label>Nombre</label>
+              <input name="admin_nombre" class="form-control" value="{{ admin_nombre }}">
+            </div>
+            <div class="form-group">
+              <label>Contraseña * <small class="text-muted">(mínimo 6)</small></label>
+              <input name="admin_clave" type="password" data-ver-clave class="form-control" required minlength="6" autocomplete="new-password">
+            </div>
+          </div>
+        </div>
+      {% else %}
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Uso</h3></div>
+          <div class="card-body">
+            <p class="mb-1">Socios: <strong>{{ cantidad_socios }}</strong></p>
+            <p class="mb-3">Usuarios del panel: <strong>{{ usuarios|length }}</strong></p>
+            <ul class="list-unstyled small mb-0">
+              {% for usuario in usuarios %}
+                <li><i class="fas fa-user mr-1 text-muted"></i>{{ usuario.username }} — {{ usuario.get_rol_display }}{% if not usuario.is_active %} <span class="badge badge-secondary">inactivo</span>{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="mb-4">
+    <button class="btn btn-primary"><i class="fas fa-save mr-1"></i> Guardar</button>
+    <a href="{% url 'plataforma' %}" class="btn btn-outline-secondary">Cancelar</a>
+  </div>
+</form>
+
+{% endblock %}

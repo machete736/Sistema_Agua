@@ -8,6 +8,12 @@ import dj_database_url  # <-- IMPORTANTE PARA RAILWAY
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-cambiar')
+# Clave para cifrar los datos del banco de cada junta (agua/cifrado.py). Si no se
+# define se usa SECRET_KEY; cambiarla obliga a volver a cargar esos datos.
+CIFRADO_CLAVE = config('CIFRADO_CLAVE', default='')
+# Clave de la API privada que usa la plataforma central (agua/views_central.py).
+# Vacía = la API no existe. La misma clave se carga en la central, en este sistema.
+CENTRAL_API_CLAVE = config('CENTRAL_API_CLAVE', default='')
 DEBUG = config('DEBUG', default=True, cast=bool)
 # En Railway es mejor permitir todos los hosts por defecto hasta tener dominio propio
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='*,localhost,127.0.0.1', cast=Csv())
@@ -38,6 +44,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'agua.middleware_junta.JuntaMiddleware',  # SaaS: activa la junta del usuario
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'agua.middleware_bitacora.BitacoraMiddleware',
 ]
@@ -55,6 +62,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'agua.context_processors.junta',
             ],
         },
     },
@@ -92,7 +100,7 @@ AUTH_USER_MODEL = 'agua.Usuario'
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'agua.autenticacion.JWTConJunta',  # JWT + activa la junta del socio
         'rest_framework.authentication.SessionAuthentication',  # para el panel web
     ],
     'DEFAULT_PERMISSION_CLASSES': [

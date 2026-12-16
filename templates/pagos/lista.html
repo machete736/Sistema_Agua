@@ -59,7 +59,7 @@
               <br><small class="text-muted">
                 Código: {{ pago.recibo.socio.codigo_cliente|default:"—" }}
                 {% with m=pago.recibo.lectura.medidor %}
-                  · Medidor {{ m.numero_medidor|default:"S/N" }}{% if m.manzano or m.parcela %} (Mzno. {{ m.manzano|default:"—" }} / Parc. {{ m.parcela|default:"—" }}){% endif %}
+                  · Medidor {{ m.numero_medidor|default:"S/N" }}{% if m.manzano or m.parcela %} ({{ junta.txt_zona_corta|default:"Mzno." }} {{ m.manzano|default:"—" }} / {{ junta.txt_lote_corta|default:"Parc." }} {{ m.parcela|default:"—" }}){% endif %}
                 {% endwith %}
               </small>
             </td>

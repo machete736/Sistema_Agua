@@ -1,0 +1,210 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Escanear — {{ evento.titulo }}{% endblock %}
+{% block page_title %}Escanear asistencia{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_evento' evento.pk %}">Evento</a></li>
+  <li class="breadcrumb-item active">Escanear</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  .modo .btn { font-size: 1.2rem; padding: .6rem 0; }
+  #camara { position: relative; background: #000; border-radius: 8px; overflow: hidden; max-width: 480px; margin: 0 auto; }
+  #camara video { width: 100%; display: block; }
+  #camara .marco { position: absolute; inset: 15%; border: 3px solid rgba(255,255,255,.8); border-radius: 12px; pointer-events: none; }
+  #resultado { max-width: 480px; margin: 12px auto 0; border-radius: 10px; padding: 14px; color: #fff; display: none; }
+  #resultado.ok { background: #28a745; }
+  #resultado.salida { background: #007bff; }
+  #resultado.atraso { background: #e0a800; }
+  #resultado.repetido { background: #6c757d; }
+  #resultado.error { background: #dc3545; }
+  #resultado img, #resultado .sin-foto { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; border: 3px solid #fff; background: rgba(255,255,255,.25); }
+  #resultado .sin-foto { display: flex; align-items: center; justify-content: center; font-size: 3rem; }
+  #resultado .nombre { font-size: 1.3rem; font-weight: bold; line-height: 1.2; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="text-center mb-2">
+  <strong>{{ evento.titulo }}</strong> · {{ evento.fecha|date:"d/m/Y" }} · sin atraso hasta las {{ evento.limite_atraso|time:"H:i" }}
+</div>
+
+<div class="btn-group btn-group-toggle d-flex modo mb-3" style="max-width:480px;margin:0 auto;">
+  <button type="button" class="btn btn-success w-50" id="btn-entrada" onclick="cambiarModo('entrada')"><i class="fas fa-sign-in-alt mr-1"></i> ENTRADA</button>
+  <button type="button" class="btn btn-outline-primary w-50" id="btn-salida" onclick="cambiarModo('salida')"><i class="fas fa-sign-out-alt mr-1"></i> SALIDA</button>
+</div>
+
+<div id="aviso-camara" class="alert alert-warning d-none" style="max-width:480px;margin:0 auto 12px;"></div>
+<div id="camara">
+  <video id="video" playsinline muted></video>
+  <div class="marco"></div>
+</div>
+<div class="text-center mt-2">
+  <button class="btn btn-outline-secondary btn-sm" id="btn-camara" onclick="iniciarCamara()"><i class="fas fa-camera mr-1"></i> Activar cámara</button>
+</div>
+
+<div id="resultado">
+  <div class="d-flex align-items-center">
+    <div id="res-foto" class="mr-3"></div>
+    <div>
+      <div class="nombre" id="res-nombre"></div>
+      <div id="res-ci" class="small"></div>
+      <div id="res-mensaje" class="mt-1" style="font-size:1.1rem;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-3" style="max-width:480px;margin:0 auto;">
+  <div class="card-body">
+    <label class="mb-1"><i class="fas fa-keyboard mr-1"></i> Marcar a mano (olvidó el carnet y el celular)</label>
+    <input type="text" id="buscar" class="form-control" placeholder="Nombre, CI o código…" autocomplete="off">
+    <div id="lista" class="list-group mt-2"></div>
+  </div>
+</div>
+
+<div class="text-center mt-3">
+  <a href="{% url 'asistencia_evento' evento.pk %}" class="btn btn-outline-dark"><i class="fas fa-list mr-1"></i> Ver la lista</a>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'asistencia/jsQR.js' %}"></script>
+<script>
+var URL_MARCAR = '{% url "asistencia_marcar" evento.pk %}';
+var URL_BUSCAR = '{% url "asistencia_buscar" evento.pk %}';
+var CSRF = '{{ csrf_token }}';
+var modo = 'entrada';
+var ocupado = false, ultimoCodigo = '', ultimoMomento = 0;
+var video = document.getElementById('video');
+var lienzo = document.createElement('canvas');
+var ctx = lienzo.getContext('2d', { willReadFrequently: true });
+var detector = null;
+
+function cambiarModo(m) {
+  modo = m;
+  document.getElementById('btn-entrada').className = 'btn w-50 ' + (m === 'entrada' ? 'btn-success' : 'btn-outline-success');
+  document.getElementById('btn-salida').className = 'btn w-50 ' + (m === 'salida' ? 'btn-primary' : 'btn-outline-primary');
+}
+
+function avisoCamara(texto) {
+  var a = document.getElementById('aviso-camara');
+  a.textContent = texto; a.classList.remove('d-none');
+}
+
+function iniciarCamara() {
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    avisoCamara('La cámara solo funciona con https (en el sistema publicado). Mientras tanto, marca a mano abajo.');
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+    .then(function (stream) {
+      video.srcObject = stream;
+      video.play();
+      document.getElementById('btn-camara').classList.add('d-none');
+      if ('BarcodeDetector' in window) {
+        try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+      }
+      requestAnimationFrame(leer);
+    })
+    .catch(function () {
+      avisoCamara('No se pudo abrir la cámara. Dale permiso al navegador y toca "Activar cámara".');
+    });
+}
+
+function leer() {
+  if (video.readyState === video.HAVE_ENOUGH_DATA && !ocupado) {
+    if (detector) {
+      detector.detect(video).then(function (codigos) {
+        if (codigos.length) encontrado(codigos[0].rawValue);
+      }).catch(function () {});
+    } else if (window.jsQR) {
+      lienzo.width = video.videoWidth; lienzo.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, lienzo.width, lienzo.height);
+      var img = ctx.getImageData(0, 0, lienzo.width, lienzo.height);
+      var qr = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+      if (qr && qr.data) encontrado(qr.data);
+    }
+  }
+  setTimeout(function () { requestAnimationFrame(leer); }, 150);
+}
+
+function encontrado(codigo) {
+  var ahora = Date.now();
+  // El mismo carnet frente a la cámara se lee muchas veces: solo una cada 5 s.
+  if (codigo === ultimoCodigo && ahora - ultimoMomento < 5000) return;
+  ultimoCodigo = codigo; ultimoMomento = ahora;
+  marcar({ codigo: codigo });
+}
+
+function marcar(datos) {
+  if (ocupado) return;
+  ocupado = true;
+  datos.tipo = modo;
+  fetch(URL_MARCAR, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+    body: JSON.stringify(datos)
+  })
+    .then(function (r) { return r.json(); })
+    .then(mostrar)
+    .catch(function () { mostrar({ ok: false, error: 'Sin conexión. Revisa el internet e intenta otra vez.' }); })
+    .then(function () { setTimeout(function () { ocupado = false; }, 1500); });
+}
+
+function mostrar(r) {
+  var caja = document.getElementById('resultado');
+  var clase = !r.ok ? 'error' : r.repetido ? 'repetido' : r.accion === 'salida' ? 'salida' : r.estado === 'atraso' ? 'atraso' : 'ok';
+  caja.className = clase;
+  caja.style.display = 'block';
+  var foto = document.getElementById('res-foto');
+  foto.innerHTML = '';
+  if (r.socio && r.socio.foto) {
+    var img = document.createElement('img'); img.src = r.socio.foto; foto.appendChild(img);
+  } else {
+    var sin = document.createElement('div'); sin.className = 'sin-foto';
+    sin.innerHTML = r.ok ? '<i class="fas fa-user"></i>' : '<i class="fas fa-times"></i>';
+    foto.appendChild(sin);
+  }
+  document.getElementById('res-nombre').textContent = r.socio ? r.socio.nombre : 'No registrado';
+  document.getElementById('res-ci').textContent = r.socio ? 'CI ' + r.socio.ci + (r.socio.codigo ? ' · Cód. ' + r.socio.codigo : '') : '';
+  document.getElementById('res-mensaje').textContent = r.ok ? r.mensaje : r.error;
+  if (navigator.vibrate) navigator.vibrate(r.ok && !r.repetido ? 120 : [80, 60, 80]);
+  caja.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+(function () {
+  var input = document.getElementById('buscar'), lista = document.getElementById('lista'), espera;
+  input.addEventListener('input', function () {
+    clearTimeout(espera);
+    espera = setTimeout(function () {
+      if (input.value.trim().length < 2) { lista.innerHTML = ''; return; }
+      fetch(URL_BUSCAR + '?q=' + encodeURIComponent(input.value.trim()))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          lista.innerHTML = '';
+          d.socios.forEach(function (s) {
+            var item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'list-group-item list-group-item-action';
+            item.textContent = s.nombre + ' — CI ' + s.ci;
+            item.onclick = function () {
+              if (confirm('¿Marcar ' + modo.toUpperCase() + ' de ' + s.nombre + ' a mano?')) {
+                marcar({ socio: s.id });
+                input.value = ''; lista.innerHTML = '';
+              }
+            };
+            lista.appendChild(item);
+          });
+          if (!d.socios.length) lista.innerHTML = '<div class="list-group-item text-muted">No se encontró.</div>';
+        });
+    }, 300);
+  });
+})();
+
+iniciarCamara();
+</script>
+{% endblock %}

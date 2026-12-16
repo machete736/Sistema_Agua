@@ -1,0 +1,99 @@
+{% extends 'plataforma/base.html' %}
+
+{% block title %}Banco · {{ junta.nombre }}{% endblock %}
+{% block page_title %}Banco de {{ junta.nombre }}{% endblock %}
+
+{% block content %}
+{% if junta.cobro_qr != 'banco' %}
+  <div class="alert alert-warning">
+    Esta junta no cobra con banco ahora (está en "{{ junta.get_cobro_qr_display }}"). Puedes dejar los datos listos;
+    se usan cuando cambies su cobro a "QR del Banco Económico" en
+    <a href="{% url 'plataforma_junta_editar' junta.pk %}">Editar la junta</a>.
+  </div>
+{% endif %}
+
+<div class="row">
+  <div class="col-lg-6">
+    <form method="post" class="card card-outline card-primary" autocomplete="off">
+      {% csrf_token %}
+      <div class="card-header"><h3 class="card-title"><i class="fas fa-university mr-1"></i> Banco Económico — API Market</h3></div>
+      <div class="card-body">
+        <p class="text-muted small">Son los datos que el banco le entregó a <strong>la junta</strong>, para que el dinero entre a
+          <strong>su</strong> cuenta. Se guardan cifrados y la junta no los ve. Los campos secretos no se vuelven a mostrar:
+          si los dejas vacíos, se conserva lo que ya estaba guardado.</p>
+        <div class="form-group">
+          <label>Usuario *</label>
+          <input name="usuario" class="form-control" value="{{ conf.usuario }}" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>Contraseña {% if guardados.clave %}<span class="badge badge-success">guardada</span>{% else %}*{% endif %}</label>
+          <input name="clave" type="password" data-ver-clave="oculta" class="form-control" autocomplete="new-password"
+                 placeholder="{% if guardados.clave %}Déjala vacía para conservarla{% endif %}">
+        </div>
+        <div class="form-group">
+          <label>Llave de encriptación {% if guardados.llave %}<span class="badge badge-success">guardada</span>{% else %}*{% endif %}</label>
+          <input name="llave" type="password" data-ver-clave="oculta" class="form-control" autocomplete="new-password"
+                 placeholder="{% if guardados.llave %}Déjala vacía para conservarla{% endif %}">
+        </div>
+        <div class="form-group">
+          <label>N° de cuenta de la junta (donde deposita el banco)
+            {% if guardados.cuenta %}<span class="badge badge-success">guardada · termina en {{ conf.cuenta_oculta }}</span>{% else %}*{% endif %}</label>
+          <input name="cuenta" class="form-control" inputmode="numeric" autocomplete="off"
+                 placeholder="{% if guardados.cuenta %}Déjalo vacío para conservarlo{% endif %}">
+        </div>
+        <div class="form-group">
+          <label>Dirección de la API</label>
+          <input name="url" class="form-control" value="{{ conf.url }}">
+          <small class="text-muted">La que dio el banco. Normalmente no hay que cambiarla.</small>
+        </div>
+      </div>
+      <div class="card-footer">
+        <button name="probar" value="1" class="btn btn-primary"><i class="fas fa-plug mr-1"></i> Guardar y probar conexión</button>
+        <button class="btn btn-outline-secondary">Solo guardar</button>
+        <a href="{% url 'plataforma' %}" class="btn btn-link">Volver</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Estado</h3></div>
+      <div class="card-body">
+        {% if conf.probado_en %}
+          <p class="mb-1"><i class="fas fa-check-circle text-success mr-1"></i> Última prueba correcta: {{ conf.probado_en|date:"d/m/Y H:i" }}</p>
+        {% else %}
+          <p class="mb-1 text-muted">Todavía no se probó la conexión.</p>
+        {% endif %}
+        {% if conf.ultimo_error %}
+          <p class="mb-0 text-danger small"><i class="fas fa-exclamation-triangle mr-1"></i> Último error del banco: {{ conf.ultimo_error }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Últimos QR del banco</h3></div>
+      <div class="card-body p-0">
+        <table class="table table-sm m-0">
+          <thead class="thead-light"><tr><th>Fecha</th><th>Recibo</th><th class="text-right">Bs</th><th>Estado</th></tr></thead>
+          <tbody>
+            {% for qr in ultimos %}
+              <tr>
+                <td>{{ qr.creado|date:"d/m H:i" }}</td>
+                <td>N° {{ qr.recibo.numero_recibo }}</td>
+                <td class="text-right">{{ qr.monto }}</td>
+                <td>
+                  {% if qr.estado == 'pagado' %}<span class="badge badge-success">Pagado</span>{% if qr.duplicado %} <span class="badge badge-danger">Duplicado</span>{% endif %}
+                  {% elif qr.estado == 'esperando' %}<span class="badge badge-warning">Esperando</span>
+                  {% else %}<span class="badge badge-secondary">Vencido</span>{% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="4" class="text-center text-muted py-3">Todavía no hay QR del banco.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,71 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Carnets de asistencia</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm; }
+  body { font-family: Arial, Helvetica, sans-serif; margin: 0; color: #1d2b3a; }
+  .barra { padding: 10px; background: #f1f3f5; text-align: center; }
+  .barra button { font-size: 16px; padding: 6px 18px; }
+  .hoja { display: flex; flex-direction: column; align-items: center; gap: 6mm; padding: 6mm 0; }
+  .carnet { width: 150mm; height: 80mm; box-sizing: border-box; border: 1px dashed #999; border-radius: 4mm;
+            overflow: hidden; display: flex; flex-direction: column; page-break-inside: avoid; break-inside: avoid; background: #fff; }
+  .cabecera { background: #0d6efd; color: #fff; display: flex; align-items: center; padding: 2.5mm 4mm; gap: 3mm;
+              -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cabecera img { height: 11mm; width: 11mm; object-fit: contain; background: #fff; border-radius: 2mm; }
+  .cabecera .junta { font-weight: bold; font-size: 4.2mm; line-height: 1.1; }
+  .cabecera .comite { font-size: 3mm; opacity: .9; }
+  .cuerpo { flex: 1; display: flex; padding: 3mm 4mm; gap: 4mm; align-items: center; }
+  .foto { width: 30mm; height: 36mm; object-fit: cover; border-radius: 2mm; border: 1px solid #ccc; }
+  .sin-foto { width: 30mm; height: 36mm; border-radius: 2mm; border: 1px dashed #bbb; display: flex; align-items: center;
+              justify-content: center; color: #aaa; font-size: 3mm; text-align: center; }
+  .datos { flex: 1; font-size: 3.5mm; }
+  .datos .nombre { font-size: 4.6mm; font-weight: bold; margin-bottom: 2mm; line-height: 1.15; }
+  .datos div { margin-bottom: 1mm; }
+  .qr { width: 38mm; height: 38mm; }
+  .qr img, .qr svg { width: 100%; height: 100%; }
+  .pie { background: #e9f1ff; font-size: 2.8mm; text-align: center; padding: 1.5mm; color: #0d47a1;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @media print { .barra { display: none; } .hoja { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="barra">
+  {{ socios|length }} carnet(s) · 15 × 8 cm, 3 por hoja A4 · <button onclick="window.print()">Imprimir</button>
+</div>
+<div class="hoja">
+  {% for s in socios %}
+  <div class="carnet">
+    <div class="cabecera">
+      {% if junta.logo %}<img src="{{ junta.logo.url }}" alt="">{% endif %}
+      <div>
+        <div class="junta">{{ junta.nombre }}</div>
+        <div class="comite">{{ junta.nombre_comite }}</div>
+      </div>
+    </div>
+    <div class="cuerpo">
+      {% if s.foto %}<img class="foto" src="{{ s.foto.url }}" alt="">{% else %}<div class="sin-foto">Sin foto</div>{% endif %}
+      <div class="datos">
+        <div class="nombre">{{ s.nombre_completo }}</div>
+        <div>CI: <strong>{{ s.ci }}</strong></div>
+        {% if s.codigo_cliente %}<div>Código: <strong>{{ s.codigo_cliente }}</strong></div>{% endif %}
+        <div style="font-size:2.8mm;color:#666;margin-top:2mm;">Puede asistir cualquier miembro de su familia.</div>
+      </div>
+      <div class="qr" data-codigo="{{ s.codigo_asistencia }}"></div>
+    </div>
+    <div class="pie">CARNET EXCLUSIVO PARA CONTROL DE ASISTENCIA A REUNIONES Y TRABAJOS COMUNALES</div>
+  </div>
+  {% endfor %}
+</div>
+<script src="{% static 'asistencia/qrcode.js' %}"></script>
+<script>
+document.querySelectorAll('.qr').forEach(function (caja) {
+  var qr = qrcode(0, 'M');
+  qr.addData(caja.dataset.codigo);
+  qr.make();
+  caja.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+});
+</script>
+</body>
+</html>

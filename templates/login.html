@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Iniciar Sesión | Junta Vecinal Paraíso — Sistema de Agua</title>
+  <title>Iniciar Sesión | {% if junta_pagina %}{{ junta_pagina.nombre }} — {% endif %}Sistema de Agua</title>
 
   <link rel="stylesheet" href="{% static 'adminlte/plugins/fontawesome-free/css/all.min.css' %}">
   <link rel="stylesheet" href="{% static 'adminlte/css/adminlte.min.css' %}">
@@ -217,14 +217,23 @@
 
     <div class="acceso-card">
       <div class="login-header-marca">
-        <div class="gota-logo"></div>
-        <span class="acceso-eyebrow">Comité de Agua Potable</span>
-        <h2>Junta Vecinal<br><span style="color: var(--azul);">Paraíso</span></h2>
+        {% if junta_pagina.logo %}
+          <img src="{{ junta_pagina.logo.url }}" alt="Logo" style="max-height:90px;max-width:160px;object-fit:contain;display:block;margin:0 auto 8px;">
+        {% else %}
+          <div class="gota-logo"></div>
+        {% endif %}
+        {% if junta_pagina %}
+          <span class="acceso-eyebrow">{{ junta_pagina.nombre_comite }}</span>
+          <h2><span style="color: var(--azul);">{{ junta_pagina.nombre }}</span></h2>
+        {% else %}
+          <span class="acceso-eyebrow">Comité de Agua Potable</span>
+          <h2>Ingreso al<br><span style="color: var(--azul);">sistema</span></h2>
+        {% endif %}
       </div>
 
       <h3 style="text-align: center;">Sistema de Agua<br></h3>
 
-      <form method="post" action="{% url 'login' %}">
+      <form method="post" action="{{ request.path }}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">
 

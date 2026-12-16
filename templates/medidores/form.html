@@ -55,23 +55,37 @@
           <div class="row">
             <div class="col-md-6">
               <div class="form-group">
-                <label for="manzano">Manzano</label>
+                <label for="manzano">{{ junta.txt_zona|default:"Manzano" }}</label>
                 <input type="text" id="manzano" name="manzano"
                        class="form-control"
                        value="{{ medidor.manzano|default:'' }}"
-                       placeholder="Ej: A, B, C...">
+                       placeholder="{% if junta.por_calle %}Ej: Calle Bolívar{% else %}Ej: A, B, C...{% endif %}">
               </div>
             </div>
             <div class="col-md-6">
               <div class="form-group">
-                <label for="parcela">Parcela</label>
+                <label for="parcela">{{ junta.txt_lote|default:"Parcela" }}</label>
                 <input type="text" id="parcela" name="parcela"
                        class="form-control"
                        value="{{ medidor.parcela|default:'' }}"
-                       placeholder="Ej: 1, 2, 3 ...">
+                       placeholder="{% if junta.por_calle %}Nº de la casa en la lista: 1, 2, 3...{% else %}Ej: 1, 2, 3 ...{% endif %}">
               </div>
             </div>
           </div>
+          <small class="form-text text-muted mb-3" style="margin-top:-.5rem">
+            Los medidores con {{ junta.txt_zona|default:"Manzano"|lower }} y {{ junta.txt_lote|default:"Parcela"|lower }} iguales son la misma casa.
+            Si cambias el número de medidor (se puso uno nuevo), el anterior queda guardado en el historial.
+          </small>
+          {% if medidor and medidor.cambios.all %}
+          <div class="alert alert-light border py-2">
+            <strong><i class="fas fa-history"></i> Medidores anteriores</strong>
+            <ul class="mb-0 pl-3">
+              {% for c in medidor.cambios.all %}
+              <li>{{ c.fecha|date:"d/m/Y" }}: {{ c.numero_anterior }} → {{ c.numero_nuevo|default:"(sin número)" }}{% if c.registrado_por %} · {{ c.registrado_por.get_full_name|default:c.registrado_por.username }}{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
 
           {% if medidor %}
           <div class="form-group">

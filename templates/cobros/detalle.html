@@ -137,6 +137,12 @@
               <td class="text-right text-danger">Bs {{ cobro.falta_asamblea }}</td>
             </tr>
             {% endif %}
+            {% if cobro.multas_asistencia %}
+            <tr>
+              <td>Multas de asistencia (reuniones / trabajos)</td>
+              <td class="text-right text-danger">Bs {{ cobro.multas_asistencia }}</td>
+            </tr>
+            {% endif %}
             {% if cobro.otros %}
             <tr>
               <td>Otros</td>
@@ -272,6 +278,12 @@
             <i class="fas fa-hand-holding-usd mr-1"></i>
             Registrar Pago
           </a>
+          {% if junta.cobro_qr == 'banco' %}
+          <a href="{% url 'cobro_banco' cobro.pk %}" class="btn btn-primary btn-block">
+            <i class="fas fa-qrcode mr-1"></i>
+            Cobrar con QR del banco
+          </a>
+          {% endif %}
         {% else %}
           <a href="{% url 'cobro_imprimir_termico' cobro.pk %}" 
             target="_blank" class="btn btn-sm btn-outline-secondary">

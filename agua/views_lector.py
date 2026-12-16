@@ -12,6 +12,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.http import require_POST
 
 from .models import Medidor, Lectura
+from .views_web import requiere
 
 
 # ─────────────────────────────────────────────────────────────
@@ -349,6 +350,7 @@ def lector_registrar(request, medidor_pk=None):
 
 @login_required
 @require_POST
+@requiere('ocr_lecturas')
 def lector_ocr(request):
     """Endpoint AJAX: devuelve información detectada y valida estado de socio."""
     if request.user.rol not in ['admin', 'tesorero', 'lector']:

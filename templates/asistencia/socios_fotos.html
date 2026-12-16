@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+
+{% block title %}Fotos y carnets{% endblock %}
+{% block page_title %}Fotos y carnets de los socios{% endblock %}
+
+{% block breadcrumb %}
+  <li class="breadcrumb-item"><a href="{% url 'asistencia_eventos' %}">Asistencia</a></li>
+  <li class="breadcrumb-item active">Fotos y carnets</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  .foto { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: #eee; }
+  .sin-foto { width: 64px; height: 64px; border-radius: 8px; background: #eee; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 1.6rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% include 'asistencia/_menu.html' %}
+<div class="card">
+  <div class="card-header">
+    <form class="form-inline" method="get">
+      <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm mr-2 mb-1" placeholder="Nombre, CI o código">
+      <select name="filtro" class="form-control form-control-sm mr-2 mb-1" onchange="this.form.submit()">
+        <option value="">Todos los socios activos</option>
+        <option value="pendientes" {% if filtro == 'pendientes' %}selected{% endif %}>Fotos por aprobar ({{ pendientes }})</option>
+        <option value="sin_foto" {% if filtro == 'sin_foto' %}selected{% endif %}>Sin foto</option>
+      </select>
+      <button class="btn btn-sm btn-outline-primary mb-1">Buscar</button>
+    </form>
+  </div>
+  <form method="get" action="{% url 'asistencia_carnets' %}" target="_blank" id="form-carnets"></form>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr>
+        <th><input type="checkbox" onclick="document.querySelectorAll('.elegir').forEach(c => c.checked = this.checked)"></th>
+        <th>Foto</th><th>Socio</th><th>Foto que subió desde la app</th><th></th>
+      </tr></thead>
+      <tbody>
+        {% for s in socios %}
+        <tr>
+          <td><input type="checkbox" class="elegir" name="socio" value="{{ s.pk }}" form="form-carnets"></td>
+          <td>{% if s.foto %}<img src="{{ s.foto.url }}" class="foto">{% else %}<div class="sin-foto"><i class="fas fa-user"></i></div>{% endif %}</td>
+          <td>{{ s.nombre_completo }}<br><small class="text-muted">CI {{ s.ci }}{% if s.codigo_cliente %} · Cód. {{ s.codigo_cliente }}{% endif %}</small></td>
+          <td>
+            {% if s.foto_pendiente %}
+              <img src="{{ s.foto_pendiente.url }}" class="foto mr-1">
+              <form method="post" action="{% url 'asistencia_foto_revisar' s.pk %}" class="d-inline">
+                {% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+                <button name="accion" value="aprobar" class="btn btn-xs btn-success">Aprobar</button>
+                <button name="accion" value="rechazar" class="btn btn-xs btn-outline-danger">Rechazar</button>
+              </form>
+            {% else %}<span class="text-muted">—</span>{% endif %}
+          </td>
+          <td class="text-right text-nowrap">
+            <form method="post" action="{% url 'asistencia_foto_subir' s.pk %}" enctype="multipart/form-data" class="d-inline">
+              {% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+              <label class="btn btn-xs btn-outline-primary mb-0" title="Sacar o subir foto">
+                <i class="fas fa-camera"></i> Foto
+                <input type="file" name="foto" accept="image/*" capture="user" hidden onchange="this.form.submit()">
+              </label>
+            </form>
+            <a href="{% url 'asistencia_carnets' %}?socio={{ s.pk }}" target="_blank" class="btn btn-xs btn-outline-dark"><i class="fas fa-id-card"></i> Carnet</a>
+            <form method="post" action="{% url 'asistencia_nuevo_qr' s.pk %}" class="d-inline" onsubmit="return confirm('¿Perdió el carnet? El QR actual dejará de valer y tendrás que imprimirle uno nuevo.');">
+              {% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+              <button class="btn btn-xs btn-outline-danger" title="Carnet perdido: cambiar el QR"><i class="fas fa-sync-alt"></i> QR nuevo</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted py-4">No hay socios aquí.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer">
+    <button class="btn btn-dark btn-sm" form="form-carnets"><i class="fas fa-print mr-1"></i> Imprimir carnets de los marcados</button>
+    <a href="{% url 'asistencia_carnets' %}" target="_blank" class="btn btn-outline-dark btn-sm">Imprimir carnets de todos</a>
+  </div>
+</div>
+{% endblock %}

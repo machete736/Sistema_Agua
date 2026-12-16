@@ -1,0 +1,95 @@
+{% extends 'plataforma/base.html' %}
+
+{% block title %}Juntas{% endblock %}
+{% block page_title %}Juntas vecinales{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col-md-4 mb-3">
+    <div class="card tarjeta-dato"><div class="card-body">
+      <div class="text-muted">Juntas registradas</div>
+      <div class="numero">{{ juntas|length }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-4 mb-3">
+    <div class="card tarjeta-dato"><div class="card-body">
+      <div class="text-muted">Juntas activas</div>
+      <div class="numero">{{ activas }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-4 mb-3 d-flex align-items-center">
+    <a href="{% url 'plataforma_junta_crear' %}" class="btn btn-primary btn-lg btn-block">
+      <i class="fas fa-plus mr-1"></i> Nueva junta
+    </a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover m-0">
+        <thead class="thead-light">
+          <tr>
+            <th>Junta</th>
+            <th>Página de ingreso</th>
+            <th>Funciones</th>
+            <th class="text-right">Socios</th>
+            <th class="text-right">Usuarios</th>
+            <th>Estado</th>
+            <th class="text-right">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for j in juntas %}
+          <tr>
+            <td class="align-middle">
+              <strong>{{ j.nombre }}</strong>
+              {% if j.contacto %}<br><small class="text-muted">{{ j.contacto }}</small>{% endif %}
+            </td>
+            <td class="align-middle"><a href="{% url 'login_junta' j.slug %}" target="_blank">/{{ j.slug }}/</a></td>
+            <td class="align-middle">
+              {% if j.app_movil %}<span class="badge badge-info badge-funcion">App</span>{% endif %}
+              {% if j.ocr_lecturas %}<span class="badge badge-info badge-funcion">OCR</span>{% endif %}
+              {% if j.asistencia %}<span class="badge badge-info badge-funcion">Asistencia</span>{% endif %}
+              {% if j.cobro_qr == 'banco' %}
+                <a href="{% url 'plataforma_junta_banco' j.pk %}" class="badge {% if j.banco_listo %}badge-success{% else %}badge-warning{% endif %} badge-funcion">
+                  QR banco{% if not j.banco_listo %} · faltan datos{% endif %}</a>
+              {% elif j.cobro_qr == 'manual' %}<span class="badge badge-secondary badge-funcion">QR manual</span>
+              {% else %}<span class="badge badge-light badge-funcion">Solo efectivo</span>{% endif %}
+            </td>
+            <td class="align-middle text-right">{{ j.cantidad_socios }}</td>
+            <td class="align-middle text-right">{{ j.cantidad_usuarios }}</td>
+            <td class="align-middle">
+              {% if j.activa %}<span class="badge badge-success">Activa</span>{% else %}<span class="badge badge-danger">Suspendida</span>{% endif %}
+            </td>
+            <td class="align-middle text-right text-nowrap">
+              <a href="{% url 'plataforma_junta_editar' j.pk %}" class="btn btn-sm btn-outline-secondary" title="Editar">
+                <i class="fas fa-edit"></i>
+              </a>
+              {% if j.cobro_qr == 'banco' %}
+              <a href="{% url 'plataforma_junta_banco' j.pk %}" class="btn btn-sm btn-outline-secondary" title="Datos del banco">
+                <i class="fas fa-university"></i>
+              </a>
+              {% endif %}
+              {% if j.app_movil %}
+              <a href="{% url 'plataforma_junta_app' j.pk %}" class="btn btn-sm btn-outline-secondary" title="App de la junta (APK y actualizaciones)">
+                <i class="fas fa-mobile-alt"></i>
+              </a>
+              {% endif %}
+              <form method="post" action="{% url 'plataforma_junta_entrar' j.pk %}" class="d-inline">
+                {% csrf_token %}
+                <button class="btn btn-sm btn-info" title="Entrar como administrador (soporte)">
+                  <i class="fas fa-sign-in-alt mr-1"></i> Entrar
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="7" class="text-center text-muted py-4">Todavía no hay juntas.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

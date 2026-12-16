@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Sum
+from django.utils import timezone
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
@@ -14,7 +15,8 @@ from datetime import date, timedelta
 
 from .views_web import llamar_ocr_space
 
-from .models import Medidor, Socio, Tarifa, Lectura, Recibo, Pago, QRGenerico
+from .models import Medidor, Socio, Tarifa, Lectura, Recibo, Pago, QRGenerico, QRBanco
+from . import pagos_banco
 from .serializers import (
     UsuarioSerializer, UsuarioCrearSerializer,
     CambiarPasswordSerializer, ResetPasswordAdminSerializer,
@@ -23,6 +25,18 @@ from .serializers import (
     PagoSerializer,
 )
 from .permissions import EsAdmin, EsLector, EsSocio
+from . import tenant
+
+
+class PorJuntaMixin:
+    """
+    Las consultas `queryset = Modelo.objects...` de clase se arman al cargar
+    el servidor, cuando no hay junta activa: este mixin les aplica el filtro
+    de la junta en cada petición, para que la API nunca muestre otra junta.
+    """
+
+    def get_queryset(self):
+        return tenant.filtrar(super().get_queryset())
 
 Usuario = get_user_model()
 
@@ -45,7 +59,7 @@ def es_socio(user):
 # USUARIOS
 # =============================================================
 
-class UsuarioViewSet(viewsets.ModelViewSet):
+class UsuarioViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     """
     Solo el admin puede crear, ver y editar usuarios.
     """
@@ -95,7 +109,7 @@ class UsuarioViewSet(viewsets.ModelViewSet):
 # SOCIOS
 # =============================================================
 
-class SocioViewSet(viewsets.ModelViewSet):
+class SocioViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     queryset = Socio.objects.all()
     serializer_class = SocioSerializer
     permission_classes = [IsAuthenticated, EsAdmin]
@@ -141,7 +155,7 @@ class SocioViewSet(viewsets.ModelViewSet):
 # MEDIDORES
 # =============================================================
 
-class MedidorViewSet(viewsets.ModelViewSet):
+class MedidorViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     queryset = Medidor.objects.select_related('socio').all()
     serializer_class = MedidorSerializer
     permission_classes = [IsAuthenticated, EsAdmin]
@@ -166,7 +180,7 @@ class MedidorViewSet(viewsets.ModelViewSet):
 # TARIFAS
 # =============================================================
 
-class TarifaViewSet(viewsets.ModelViewSet):
+class TarifaViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     queryset = Tarifa.objects.all()
     serializer_class = TarifaSerializer
     permission_classes = [IsAuthenticated, EsAdmin]
@@ -192,7 +206,7 @@ class TarifaViewSet(viewsets.ModelViewSet):
 # Solo el admin y el lector pueden registrar lecturas.
 # =============================================================
 
-class LecturaViewSet(viewsets.ModelViewSet):
+class LecturaViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     queryset = Lectura.objects.select_related(
         'medidor', 'medidor__socio', 'creado_por'
     ).all()
@@ -232,7 +246,7 @@ class LecturaViewSet(viewsets.ModelViewSet):
 # RECIBOS
 # =============================================================
 
-class ReciboViewSet(viewsets.ModelViewSet):
+class ReciboViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     queryset = Recibo.objects.select_related(
         'socio', 'lectura', 'lectura__medidor'
     ).all()
@@ -282,7 +296,7 @@ class ReciboViewSet(viewsets.ModelViewSet):
 # PAGOS
 # =============================================================
 
-class PagoViewSet(viewsets.ModelViewSet):
+class PagoViewSet(PorJuntaMixin, viewsets.ModelViewSet):
     queryset = Pago.objects.select_related(
         'recibo', 'recibo__socio', 'registrado_por'
     ).all()
@@ -448,6 +462,10 @@ class MiCuentaViewSet(viewsets.ViewSet):
         if not socio:
             return Response({'error': 'No tienes perfil de socio.'}, status=404)
 
+        if not socio.junta.tiene('qr_manual'):
+            return Response({'error': 'Tu junta no recibe comprobantes de pago por la app. '
+                                      'Paga con el QR del banco o en oficina.'}, status=403)
+
         try:
             recibo = socio.recibos.get(pk=pk)
         except Exception:
@@ -531,6 +549,105 @@ class MiCuentaViewSet(viewsets.ViewSet):
 
         except Exception as e:
             return Response({'error': f'Error al guardar el pago: {str(e)}'}, status=500)
+
+    # ---------------------------------------------------------
+    # PAGO CON QR DEL BANCO (juntas que cobran con banco; ver pagos_banco.py)
+    # Rutas nuevas: la app antigua de Paraíso no las usa.
+    # ---------------------------------------------------------
+
+    def _recibo_del_socio(self, request, pk):
+        socio = self._get_socio(request.user)
+        if not socio:
+            return None, Response({'error': 'No tienes perfil de socio.'}, status=404)
+        recibo = socio.recibos.select_related('lectura', 'junta').filter(pk=pk).first()
+        if recibo is None:
+            return None, Response({'error': 'Recibo no encontrado.'}, status=404)
+        return recibo, None
+
+    @staticmethod
+    def _qr_json(qr):
+        recibo = qr.recibo
+        return {
+            'id': qr.pk,
+            'id_recibo': str(recibo.pk),
+            'numero_recibo': recibo.numero_recibo,
+            'periodo': recibo.lectura.periodo if recibo.lectura_id else '',
+            'periodo_nombre': recibo.lectura.periodo_nombre if recibo.lectura_id else '',
+            'monto': str(qr.monto),
+            'qr_base64': qr.imagen,
+            'vence': qr.vence.isoformat(),
+            'estado': qr.estado,
+            'estado_recibo': recibo.estado_pago,
+            'pagado': qr.estado == QRBanco.PAGADO,
+            'pago': ReciboSocioSerializer.datos_pago_banco(qr),
+        }
+
+    @action(detail=True, methods=['post'], url_path='qr-banco')
+    def qr_banco(self, request, pk=None):
+        """Genera (o devuelve el vigente) el QR del banco por el monto exacto del recibo."""
+        recibo, error = self._recibo_del_socio(request, pk)
+        if error:
+            return error
+        try:
+            qr = pagos_banco.qr_para_recibo(recibo, request.user)
+        except pagos_banco.QRError as e:
+            return Response({'error': str(e)}, status=400)
+        return Response(self._qr_json(qr))
+
+    @action(detail=True, methods=['get'], url_path='estado-qr-banco')
+    def estado_qr_banco(self, request, pk=None):
+        """¿Ya se pagó? Le pregunta al banco por el último QR del recibo (la app lo llama cada pocos segundos)."""
+        recibo, error = self._recibo_del_socio(request, pk)
+        if error:
+            return error
+        qr = QRBanco.todos.filter(recibo=recibo).order_by('-creado').first()
+        if qr is None:
+            return Response({'error': 'Este recibo no tiene un QR del banco.'}, status=404)
+        aviso = ''
+        for pendiente in QRBanco.todos.filter(recibo=recibo, estado=QRBanco.ESPERANDO):
+            _, aviso = pagos_banco.revisar(pendiente)
+        qr = QRBanco.todos.filter(recibo=recibo, estado=QRBanco.PAGADO).order_by('-confirmado_en').first() or             QRBanco.todos.get(pk=qr.pk)
+        qr.recibo.refresh_from_db()
+        datos = self._qr_json(qr)
+        datos['aviso'] = aviso
+        return Response(datos)
+
+    @action(detail=False, methods=['get'], url_path='revisar-pagos-banco')
+    def revisar_pagos_banco(self, request):
+        """
+        Revisa con el banco todos los QR del socio que siguen esperando y
+        devuelve los pagos confirmados de los últimos 7 días. La app lo llama
+        en segundo plano (cada 15 minutos) para avisar "Tu pago fue confirmado".
+        """
+        socio = self._get_socio(request.user)
+        if not socio:
+            return Response({'error': 'No tienes perfil de socio.'}, status=404)
+        mios = QRBanco.todos.filter(recibo__socio=socio)
+        pagos_banco.revisar_pendientes(mios, maximo=10)
+        desde = timezone.now() - timedelta(days=7)
+        confirmados = mios.filter(estado=QRBanco.PAGADO, confirmado_en__gte=desde).select_related('recibo__lectura')
+        return Response({'confirmados': [self._qr_json(qr) for qr in confirmados]})
+
+    @action(detail=True, methods=['post'], url_path='foto-comprobante-banco')
+    def foto_comprobante_banco(self, request, pk=None):
+        """
+        El socio puede guardar la foto de su comprobante en un recibo ya pagado
+        con el banco. Es solo para su respaldo: no cambia nada, el banco ya
+        confirmó el pago.
+        """
+        recibo, error = self._recibo_del_socio(request, pk)
+        if error:
+            return error
+        foto = request.FILES.get('comprobante')
+        if not foto:
+            return Response({'error': 'Adjunta la foto del comprobante.'}, status=400)
+        pago = recibo.pagos.filter(metodo_pago='qr_banco', estado='Aprobado').order_by('-fecha_pago').first()
+        if pago is None:
+            return Response({'error': 'Este recibo todavía no tiene un pago confirmado por el banco.'}, status=400)
+        pago.foto_comprobante = foto
+        pago.save()
+        return Response({'exitoso': True, 'mensaje': 'Foto guardada.',
+                         'comprobante_url': pago.foto_comprobante.url})
 
     @action(detail=True, methods=['post'], url_path='generar-qr-bnb')
     def generar_qr_bnb(self, request, pk=None):

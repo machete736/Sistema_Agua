@@ -1,0 +1,8 @@
+<div class="mb-3">
+  <a href="{% url 'asistencia_eventos' %}" class="btn btn-sm {% if request.resolver_match.url_name == 'asistencia_eventos' %}btn-primary{% else %}btn-outline-primary{% endif %} mb-1"><i class="fas fa-calendar-check mr-1"></i> Eventos</a>
+  <a href="{% url 'asistencia_multas' %}" class="btn btn-sm {% if request.resolver_match.url_name == 'asistencia_multas' %}btn-primary{% else %}btn-outline-primary{% endif %} mb-1"><i class="fas fa-gavel mr-1"></i> Multas</a>
+  <a href="{% url 'asistencia_fotos' %}" class="btn btn-sm {% if request.resolver_match.url_name == 'asistencia_fotos' %}btn-primary{% else %}btn-outline-primary{% endif %} mb-1"><i class="fas fa-id-card mr-1"></i> Fotos y carnets</a>
+  {% if request.user.rol == 'admin' or request.user.es_dueno_saas %}
+  <a href="{% url 'asistencia_ajustes' %}" class="btn btn-sm {% if request.resolver_match.url_name == 'asistencia_ajustes' %}btn-primary{% else %}btn-outline-secondary{% endif %} mb-1"><i class="fas fa-sliders-h mr-1"></i> Ajustes</a>
+  {% endif %}
+</div>

@@ -227,7 +227,11 @@
   <aside class="main-sidebar sidebar-dark-primary elevation-4">
 
     <a href="{% if request.user.rol == 'lector' %}{% url 'lector_inicio' %}{% else %}{% url 'dashboard' %}{% endif %}" class="brand-link">
-      <i class="fas fa-tint ml-3 mr-2"></i>
+      {% if junta.logo %}
+        <img src="{{ junta.logo.url }}" alt="" class="ml-2 mr-2" style="height:32px;width:32px;object-fit:contain;border-radius:6px;background:#fff;">
+      {% else %}
+        <i class="fas fa-tint ml-3 mr-2"></i>
+      {% endif %}
       <span class="brand-text">Sistema Agua</span>
     </a>
 
@@ -323,12 +327,21 @@
                     <p>Pagos por revisar</p>
                   </a>
                 </li>
+                {% if junta.cobro_qr == 'banco' %}
+                <li class="nav-item">
+                  <a href="{% url 'pagos_banco' %}" class="nav-link {% if request.resolver_match.url_name == 'pagos_banco' %}active{% endif %}">
+                    <i class="fas fa-university nav-icon"></i>
+                    <p>Pagos con banco</p>
+                  </a>
+                </li>
+                {% elif junta.cobro_qr == 'manual' %}
                 <li class="nav-item">
                   <a href="{% url 'qrs_lista' %}" class="nav-link {% if 'qr' in request.resolver_match.url_name %}active{% endif %}">
                     <i class="fas fa-qrcode nav-icon"></i>
                     <p>QRs Genéricos</p>
                   </a>
                 </li>
+                {% endif %}
               </ul>
             </li>
 
@@ -369,6 +382,14 @@
               </ul>
             </li>
 
+            {% if junta.asistencia %}
+            <li class="nav-item">
+              <a href="{% url 'asistencia_eventos' %}" class="nav-link {% if 'asistencia' in request.resolver_match.url_name %}active{% endif %}">
+                <i class="nav-icon fas fa-user-check"></i>
+                <p>Asistencia</p>
+              </a>
+            </li>
+            {% endif %}
             <li class="nav-item">
               <a href="{% url 'ingresos_extra_lista' %}" class="nav-link {% if 'ingreso' in request.resolver_match.url_name %}active{% endif %}">
                 <i class="nav-icon fas fa-hand-holding-usd"></i>
@@ -430,15 +451,32 @@
                     <p>Pagos por revisar</p>
                   </a>
                 </li>
+                {% if junta.cobro_qr == 'banco' %}
+                <li class="nav-item">
+                  <a href="{% url 'pagos_banco' %}" class="nav-link {% if request.resolver_match.url_name == 'pagos_banco' %}active{% endif %}">
+                    <i class="fas fa-university nav-icon"></i>
+                    <p>Pagos con banco</p>
+                  </a>
+                </li>
+                {% elif junta.cobro_qr == 'manual' %}
                 <li class="nav-item">
                   <a href="{% url 'qrs_lista' %}" class="nav-link {% if 'qr' in request.resolver_match.url_name %}active{% endif %}">
                     <i class="fas fa-qrcode nav-icon"></i>
                     <p>QRs Genéricos</p>
                   </a>
                 </li>
+                {% endif %}
               </ul>
             </li>
 
+            {% if junta.asistencia %}
+            <li class="nav-item">
+              <a href="{% url 'asistencia_eventos' %}" class="nav-link {% if 'asistencia' in request.resolver_match.url_name %}active{% endif %}">
+                <i class="nav-icon fas fa-user-check"></i>
+                <p>Asistencia</p>
+              </a>
+            </li>
+            {% endif %}
             <li class="nav-item">
               <a href="{% url 'ingresos_extra_lista' %}" class="nav-link {% if 'ingreso' in request.resolver_match.url_name %}active{% endif %}">
                 <i class="nav-icon fas fa-hand-holding-usd"></i>
@@ -542,6 +580,15 @@
     <section class="content">
       <div class="container-fluid">
 
+        {% if request.user.es_dueno_saas and junta %}
+          <div class="alert alert-warning d-flex justify-content-between align-items-center flex-wrap">
+            <span><i class="fas fa-user-shield mr-2"></i>Estás dentro de <strong>{{ junta.nombre }}</strong> como administrador del sistema.</span>
+            <a href="{% url 'plataforma_junta_salir' %}" class="btn btn-sm btn-dark mt-1 mt-sm-0">
+              <i class="fas fa-arrow-left mr-1"></i> Volver a la plataforma
+            </a>
+          </div>
+        {% endif %}
+
         {% if messages %}
           {% for message in messages %}
             <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show">
@@ -566,9 +613,9 @@
 
   <!-- PIE DE PÁGINA -->
   <footer class="main-footer">
-    <strong>Comité de Agua</strong>  
+    <strong>{{ junta.nombre_comite|default:"Comité de Agua" }}</strong>
     <div class="float-right d-none d-sm-inline-block">
-       Junta Vecinal “Paraíso" 2026
+       {{ junta.nombre }} {% now "Y" %}
     </div>
   </footer>
 
@@ -619,6 +666,7 @@
   }
 </script>
 
+{% include '_ver_clave.html' %}
 {% block extra_js %}{% endblock %}
 </body>
 </html>

@@ -16,6 +16,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 
+from . import tenant
 from .models import Afiliacion, CategoriaEgreso, Egreso, IngresoExtra, Pago
 from .views_web import es_admin_o_tesorero, es_solo_admin, _metadata_reporte, _detalle_movimientos, MESES_NOMBRE
 
@@ -279,7 +280,8 @@ def _hoja_con_tabla(ws, titulo, columnas, filas, fila_total=None, columnas_monto
     (opcional) una fila de totales. `columnas_monto` son las posiciones
     (desde 1) que llevan formato de dinero.
     """
-    ws.append(['COMITÉ DE AGUA POTABLE JUNTA VECINAL "PARAÍSO"'])
+    junta = tenant.actual()
+    ws.append([junta.encabezado.upper() if junta else 'COMITÉ DE AGUA POTABLE'])
     ws.append([titulo])
     ws.append([])
     ws['A1'].font = Font(bold=True, size=12)

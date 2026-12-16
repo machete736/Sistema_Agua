@@ -105,6 +105,17 @@ class SocioPerfilAPIView(APIView):
             'recibos_pendientes': recibos_pendientes,
             'ultimo_consumo': ultimo_consumo,
             'ultimo_periodo': ultimo_periodo,
+            # Campo nuevo (la app antigua lo ignora): la app de las juntas
+            # nuevas decide con 'cobro_qr' si muestra el pago con banco
+            # ('banco'), con comprobante ('manual') o solo en oficina.
+            'junta': {
+                'nombre': socio.junta.nombre,
+                'nombre_comite': socio.junta.nombre_comite,
+                'slug': socio.junta.slug,
+                'cobro_qr': socio.junta.cobro_qr,
+                'asistencia': socio.junta.asistencia,
+                'logo_url': socio.junta.logo.url if socio.junta.logo else '',
+            },
         })
 
 
@@ -148,7 +159,8 @@ class SocioRecibosAPIView(APIView):
             'lectura',
             'lectura__medidor'
         ).prefetch_related(
-            'pagos'  # el serializer revisa los pagos de cada recibo
+            'pagos',  # el serializer revisa los pagos de cada recibo
+            'qrs_banco__pago',
         ).filter(
             socio=socio
         ).order_by('-fecha_emision')

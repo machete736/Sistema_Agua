@@ -176,7 +176,7 @@ class MedidorSerializer(serializers.ModelSerializer):
 
     co_titulares_ids = serializers.PrimaryKeyRelatedField(
         many=True,
-        queryset=Socio.objects.all(),
+        queryset=Socio.objects,  # el Manager se evalúa en cada petición (filtra por junta)
         source='co_titulares',
         write_only=True,
         required=False,
@@ -366,6 +366,7 @@ class ReciboSerializer(serializers.ModelSerializer):
             'reconexion',
             'limpieza_tanque',
             'falta_asamblea',
+            'multas_asistencia',
             'otros',
             'monto_total',
             'estado_pago',
@@ -434,6 +435,9 @@ class ReciboSocioSerializer(serializers.ModelSerializer):
     comprobante_url = serializers.SerializerMethodField()
     comprobante_estado = serializers.SerializerMethodField()
     comprobante_fecha = serializers.SerializerMethodField()
+    # Juntas que cobran con banco: datos del pago que confirmó el banco
+    # (para el comprobante en la app). null si no se pagó con el banco.
+    pago_banco = serializers.SerializerMethodField()
 
     class Meta:
         model = Recibo
@@ -454,6 +458,7 @@ class ReciboSocioSerializer(serializers.ModelSerializer):
             'reconexion',
             'limpieza_tanque',
             'falta_asamblea',
+            'multas_asistencia',
             'otros',
             'monto_total',
             'estado_pago',
@@ -466,7 +471,28 @@ class ReciboSocioSerializer(serializers.ModelSerializer):
             'comprobante_url',
             'comprobante_estado',
             'comprobante_fecha',
+            'pago_banco',
         ]
+
+    @staticmethod
+    def datos_pago_banco(qr):
+        """Comprobante de un pago confirmado por el banco (o None si el QR no se pagó)."""
+        if qr is None or qr.estado != 'pagado':
+            return None
+        foto = qr.pago.foto_comprobante.url if qr.pago_id and qr.pago.foto_comprobante else ''
+        return {
+            'fecha': qr.confirmado_en.isoformat() if qr.confirmado_en else '',
+            'monto': str(qr.monto_pagado if qr.monto_pagado is not None else qr.monto),
+            'pagador': qr.pagador,
+            'documento': qr.documento_pagador,
+            'transaccion': qr.transaccion,
+            'duplicado': qr.duplicado,
+            'foto_comprobante_url': foto,
+        }
+
+    def get_pago_banco(self, obj):
+        qr = next((q for q in obj.qrs_banco.all() if q.estado == 'pagado' and not q.duplicado), None)
+        return self.datos_pago_banco(qr)
 
     def _pago_con_comprobante(self, obj):
         """El pago más reciente de este recibo que tenga foto de comprobante."""

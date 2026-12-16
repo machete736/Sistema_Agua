@@ -1,11 +1,17 @@
 from django.contrib import admin
 from django.urls import path, include, re_path
 
-from agua import views_web
+from agua import views_central, views_web
 
 urlpatterns = [
     # Panel admin de Django
     path('django-admin/', admin.site.urls),
+
+    # API privada de la plataforma central (antes de agua.urls: ahí la
+    # ruta /<slug>/ de ingreso de cada junta atraparía todo lo demás).
+    path('central-api/estado/', views_central.estado, name='central_estado'),
+    path('central-api/clientes/<slug:slug>/suspender/', views_central.suspender, name='central_suspender'),
+    path('central-api/clientes/<slug:slug>/activar/', views_central.activar, name='central_activar'),
 
     # Rutas de la app agua (Panel web + API)
     path('', include('agua.urls')),

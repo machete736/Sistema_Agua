@@ -9,6 +9,8 @@ from . import views_egresos
 from . import views_ingresos
 from . import views_reporte_general
 from agua.qz_views import qz_certificado, qz_firmar
+from .token_junta import TokenConJuntaView
+from . import views_app, views_asistencia, views_banco, views_plataforma
 
 # =============================================================
 # API — Django REST Framework
@@ -27,7 +29,7 @@ urlpatterns = [
 
     # API
     path('api/', include(router.urls)),
-    path('api/token/',         TokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/token/',         TokenConJuntaView.as_view(),   name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(),    name='token_refresh'),
     path('api-auth/',          include('rest_framework.urls')),
 
@@ -78,6 +80,34 @@ urlpatterns = [
     path('pagos/revision/',                views_web.pagos_revision, name='pagos_revision'),
     path('pagos/<uuid:pk>/revisar/',       views_web.pago_revisar,   name='pago_revisar'),
     path('cobros/<uuid:cobro_pk>/pagar/',  views_web.pago_registrar, name='pago_registrar'),
+    # Cobro con QR del banco (juntas que cobran con banco)
+    path('cobros/<uuid:pk>/qr-banco/',         views_banco.cobro_banco,         name='cobro_banco'),
+    path('pagos/banco/<int:pk>/estado/',       views_banco.cobro_banco_estado,  name='cobro_banco_estado'),
+    path('pagos/banco/',                       views_banco.pagos_banco_lista,   name='pagos_banco'),
+    path('pagos/banco/<int:pk>/resuelto/',     views_banco.pago_banco_resuelto, name='pago_banco_resuelto'),
+
+    # PANEL WEB — Control de asistencia (juntas con la función 'asistencia')
+    path('asistencia/',                              views_asistencia.eventos_lista,       name='asistencia_eventos'),
+    path('asistencia/nuevo/',                        views_asistencia.evento_crear,        name='asistencia_evento_crear'),
+    path('asistencia/<int:pk>/',                     views_asistencia.evento_detalle,      name='asistencia_evento'),
+    path('asistencia/<int:pk>/editar/',              views_asistencia.evento_editar,       name='asistencia_evento_editar'),
+    path('asistencia/<int:pk>/escanear/',            views_asistencia.evento_escanear,     name='asistencia_escanear'),
+    path('asistencia/<int:pk>/marcar/',              views_asistencia.evento_marcar,       name='asistencia_marcar'),
+    path('asistencia/<int:pk>/buscar/',              views_asistencia.evento_buscar_socio, name='asistencia_buscar'),
+    path('asistencia/<int:pk>/justificar/',          views_asistencia.evento_justificar,   name='asistencia_justificar'),
+    path('asistencia/<int:pk>/quitar/<int:asistencia_pk>/', views_asistencia.evento_quitar, name='asistencia_quitar'),
+    path('asistencia/<int:pk>/cerrar/',              views_asistencia.evento_cerrar,       name='asistencia_cerrar'),
+    path('asistencia/multas/',                       views_asistencia.multas_lista,        name='asistencia_multas'),
+    path('asistencia/multas/<int:pk>/cobrar/',       views_asistencia.multa_cobrar,        name='asistencia_multa_cobrar'),
+    path('asistencia/multas/<int:pk>/anular/',       views_asistencia.multa_anular,        name='asistencia_multa_anular'),
+    path('asistencia/multas/<int:pk>/aparte/',       views_asistencia.multa_aparte,        name='asistencia_multa_aparte'),
+    path('asistencia/fotos/',                        views_asistencia.socios_fotos,        name='asistencia_fotos'),
+    path('asistencia/fotos/<uuid:pk>/subir/',        views_asistencia.socio_foto_subir,    name='asistencia_foto_subir'),
+    path('asistencia/fotos/<uuid:pk>/revisar/',      views_asistencia.socio_foto_revisar,  name='asistencia_foto_revisar'),
+    path('asistencia/fotos/<uuid:pk>/nuevo-qr/',     views_asistencia.socio_nuevo_qr,      name='asistencia_nuevo_qr'),
+    path('asistencia/carnets/',                      views_asistencia.carnets_imprimir,    name='asistencia_carnets'),
+    path('asistencia/ajustes/',                      views_asistencia.ajustes,             name='asistencia_ajustes'),
+
 
     # PANEL WEB — Tarifas
     # Tarifas
@@ -156,4 +186,22 @@ urlpatterns = [
 
     path('qz/certificado/', qz_certificado, name='qz_certificado'),
     path('qz/firmar/', qz_firmar, name='qz_firmar'),
+
+    # SAAS — panel del dueño del sistema
+    path('plataforma/',                          views_plataforma.inicio,        name='plataforma'),
+    path('plataforma/juntas/nueva/',             views_plataforma.junta_crear,   name='plataforma_junta_crear'),
+    path('plataforma/juntas/<int:pk>/',          views_plataforma.junta_editar,  name='plataforma_junta_editar'),
+    path('plataforma/juntas/<int:pk>/entrar/',   views_plataforma.junta_entrar,  name='plataforma_junta_entrar'),
+    path('plataforma/salir-de-junta/',           views_plataforma.junta_salir,   name='plataforma_junta_salir'),
+    path('plataforma/juntas/<int:pk>/banco/',    views_plataforma.junta_banco,   name='plataforma_junta_banco'),
+    path('plataforma/juntas/<int:pk>/app/',      views_app.junta_app,            name='plataforma_junta_app'),
+    path('plataforma/juntas/<int:pk>/app/<int:version_pk>/obligatoria/', views_app.junta_app_obligatoria,
+         name='plataforma_junta_app_obligatoria'),
+
+    # Descarga del APK de cada junta (botón "Actualizar" de la app y enlace para WhatsApp)
+    path('app/<slug:slug>/descargar/',           views_app.descargar_apk,        name='app_descargar'),
+
+    # Página de ingreso de cada junta (ej. /paraiso/). Va AL FINAL para que
+    # nunca tape otra pantalla del sistema con un solo tramo (ej. /socios/).
+    path('<slug:slug>/', views_web.login_view, name='login_junta'),
 ]

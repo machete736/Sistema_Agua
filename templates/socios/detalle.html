@@ -172,7 +172,7 @@
             <i class="fas fa-tachometer-alt mr-1"></i>
             Medidor <strong>{{ h.medidor.numero_medidor|default:"S/N" }}</strong>
             <span class="text-muted ml-2" style="font-size:0.9rem;">
-              Mzno. {{ h.medidor.manzano|default:"—" }} · Parcela {{ h.medidor.parcela|default:"—" }}
+              {{ junta.txt_zona_corta|default:"Mzno." }} {{ h.medidor.manzano|default:"—" }} · {{ junta.txt_lote|default:"Parcela" }} {{ h.medidor.parcela|default:"—" }}
             </span>
             {% if h.es_cotitular %}<span class="badge badge-info ml-1">Co-titular</span>{% endif %}
             <span class="badge badge-{% if h.medidor.estado == 'Activo' %}success{% else %}secondary{% endif %} ml-1">{{ h.medidor.estado }}</span>
