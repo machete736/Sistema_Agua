@@ -11,11 +11,17 @@ Si la variable no está puesta (o es corta), la API no existe (404). La clave
 se compara en tiempo constante para no dar pistas.
 
 Contrato (igual para todos los sistemas del dueño):
-  GET  /central-api/estado/                  -> {"sistema", "clientes": [{"id", "nombre", "activo", "datos"}]}
+  GET  /central-api/estado/                  -> {"sistema", "clientes": [{"id", "nombre", "activo", "datos",
+                                                 "funciones": [...], "plan": null}]}
   POST /central-api/clientes/<id>/suspender/ -> {"id", "activo": false}
   POST /central-api/clientes/<id>/activar/   -> {"id", "activo": true}
+  POST /central-api/clientes/<id>/funciones/ con {"funciones": {"<id>": valor}} -> el cliente como en estado/
+
+Cada función: {"id", "nombre", "tipo": "si_no" | "opcion", "valor", "opciones": [[valor, texto], ...]
+(solo en "opcion"), "aviso": texto opcional}. Agua no tiene planes: "plan" va en null.
 """
 import hmac
+import json
 from functools import wraps
 
 from django.conf import settings
@@ -25,7 +31,11 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from . import tenant
-from .models import Bitacora, Junta, Socio, registrar_bitacora
+from .models import FUNCIONES_JUNTA, Bitacora, Junta, Socio, registrar_bitacora
+from .views_plataforma import _banco_listo
+
+# Funciones de sí/no que la central puede prender o apagar (campos de Junta).
+FUNCIONES_SI_NO = ['app_movil', 'ocr_lecturas', 'asistencia']
 
 LARGO_MINIMO_CLAVE = 32
 
@@ -44,6 +54,16 @@ def con_clave_central(vista):
     return csrf_exempt(envoltura)
 
 
+def _funciones(junta):
+    funciones = [{'id': campo, 'nombre': FUNCIONES_JUNTA[campo], 'tipo': 'si_no', 'valor': getattr(junta, campo)}
+                 for campo in FUNCIONES_SI_NO]
+    cobro = {'id': 'cobro_qr', 'nombre': 'Cobro por QR', 'tipo': 'opcion', 'valor': junta.cobro_qr,
+             'opciones': [list(o) for o in Junta.COBRO_QR_CHOICES]}
+    if junta.cobro_qr == Junta.COBRO_BANCO and not _banco_listo(junta):
+        cobro['aviso'] = 'Faltan los datos del banco: cárgalos en /plataforma/ del Sistema de Agua.'
+    return funciones + [cobro]
+
+
 def _junta_json(junta):
     return {
         'id': junta.slug,
@@ -53,6 +73,8 @@ def _junta_json(junta):
             'socios': Socio.todos.filter(junta=junta).exclude(estado='RETIRADO').count(),
             'creado': junta.creado.date().isoformat(),
         },
+        'funciones': _funciones(junta),
+        'plan': None,
     }
 
 
@@ -88,3 +110,37 @@ def suspender(request, slug):
 @require_POST
 def activar(request, slug):
     return _cambiar(request, slug, True)
+
+
+@con_clave_central
+@require_POST
+def funciones(request, slug):
+    """Cambia las funciones de una junta. Solo las que vienen; si una no vale, no se cambia ninguna."""
+    junta = get_object_or_404(Junta, slug=slug)
+    try:
+        pedidas = json.loads(request.body or b'{}').get('funciones')
+    except (ValueError, AttributeError):
+        pedidas = None
+    if not isinstance(pedidas, dict) or not pedidas:
+        return JsonResponse({'error': 'Falta {"funciones": {...}}.'}, status=400)
+
+    validas_cobro = dict(Junta.COBRO_QR_CHOICES)
+    cambios = []
+    for clave, valor in pedidas.items():
+        if clave in FUNCIONES_SI_NO and isinstance(valor, bool):
+            if getattr(junta, clave) != valor:
+                setattr(junta, clave, valor)
+                cambios.append(f"{FUNCIONES_JUNTA[clave]}: {'sí' if valor else 'no'}")
+        elif clave == 'cobro_qr' and valor in validas_cobro:
+            if junta.cobro_qr != valor:
+                junta.cobro_qr = valor
+                cambios.append(f'Cobro por QR: {validas_cobro[valor]}')
+        else:
+            return JsonResponse({'error': f'Función o valor no válido: {clave}.'}, status=400)
+
+    if cambios:
+        junta.save(update_fields=FUNCIONES_SI_NO + ['cobro_qr'])
+        with tenant.en_junta(junta):
+            registrar_bitacora(Bitacora.ACCION_EDITAR, 'Junta', junta.pk, junta.nombre,
+                               detalles='Desde la plataforma central: ' + '; '.join(cambios))
+    return JsonResponse(_junta_json(junta))

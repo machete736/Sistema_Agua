@@ -47,7 +47,8 @@ Una sola app, `agua/`; el proyecto es `config/`.
 - La app de Paraíso (`app_socio_agua`) no cambia; las juntas nuevas usarán otra app (`app_juntas`).
 - **API para la plataforma central del dueño** (`views_central.py`, rutas `/central-api/` en `config/urls.py`, antes
   de `agua.urls` por la ruta `/<slug>/`): `GET estado/` (juntas), `POST clientes/<slug>/suspender/` y `.../activar/`
-  (cambian `Junta.activa` y lo anotan en la bitácora de la junta). Protegida con `Authorization: Bearer
+  (cambian `Junta.activa` y lo anotan en la bitácora de la junta) y `POST clientes/<slug>/funciones/`
+  (`app_movil`, `ocr_lecturas`, `asistencia` y `cobro_qr`; si un valor no vale no cambia ninguno). Sin planes: `plan` va en null. Protegida con `Authorization: Bearer
   <CENTRAL_API_CLAVE>`; sin esa variable (o con menos de 32 caracteres) la API da 404. No cambiar el contrato: lo
   usan igual todos los sistemas. Pruebas en `tests_central.py`.
 - Pruebas: heredar de `TestJunta` (`tests.py`); las del SaaS están en `tests_saas.py` y las del banco (con banco simulado) en `tests_banco.py`.
