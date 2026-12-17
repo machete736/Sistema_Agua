@@ -9,6 +9,7 @@ Una junta sin logo (o con un logo que no se puede abrir) usa una gota genérica.
 El script que arma la app Android de cada junta baja de aquí su ícono.
 """
 import hashlib
+import re
 from io import BytesIO
 
 from django.core.cache import cache
@@ -134,16 +135,24 @@ def links(junta):
     }
 
 
+PREFIJOS = re.compile(r'^(junta vecinal|junta|comit[eé] de agua( potable)?|otb)\s+', re.IGNORECASE)
+
+
+def nombre_corto(nombre):
+    """El que sale debajo del ícono del celular: 'Junta Vecinal "Paraíso"' -> 'Paraíso' (máx. 15 letras)."""
+    corto = PREFIJOS.sub('', nombre.strip()).strip(' "\'«»“”') or nombre
+    return corto if len(corto) <= 15 else corto[:14].rstrip() + '…'
+
+
 def manifiesto(request, slug=None):
     junta = _junta(slug)
     iconos = links(junta)
     nombre = junta.nombre if junta else 'Sistema de Agua Potable'
-    corto = nombre if len(nombre) <= 15 else nombre[:14].rstrip() + '…'
     inicio = f'/{junta.slug}/' if junta else '/'
     datos = {
         'id': inicio,
         'name': nombre,
-        'short_name': corto,
+        'short_name': nombre_corto(nombre),
         'description': 'Cobros, lecturas y pagos del agua potable.',
         'lang': 'es',
         'start_url': inicio,

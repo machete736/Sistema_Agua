@@ -91,7 +91,7 @@ class IconosTests(TestCase):
         self.assertEqual(r['Content-Type'], 'application/manifest+json')
         datos = r.json()
         self.assertEqual(datos['name'], 'Junta Vecinal Calvario Alto')
-        self.assertLessEqual(len(datos['short_name']), 15)
+        self.assertEqual(datos['short_name'], 'Calvario Alto')
         self.assertEqual(datos['start_url'], '/calvario/')
         self.assertEqual([i['purpose'] for i in datos['icons']], ['any', 'any', 'maskable'])
         self.assertTrue(all(i['src'].startswith('/pwa/calvario/') for i in datos['icons']))
@@ -116,3 +116,13 @@ class IconosTests(TestCase):
         self.assertNotEqual(antes, despues)
         img = abrir(self.client.get('/pwa/calvario/icon-192.png')).convert('RGBA')
         self.assertEqual(img.getpixel((96, 96)), (0, 0, 255, 255))
+
+
+class NombreCortoTests(TestCase):
+    def test_quita_prefijos_y_comillas(self):
+        from .iconos import nombre_corto
+        self.assertEqual(nombre_corto('Junta Vecinal "Paraíso"'), 'Paraíso')
+        self.assertEqual(nombre_corto('Comité de Agua Potable Los Pinos'), 'Los Pinos')
+        self.assertEqual(nombre_corto('Calvario'), 'Calvario')
+        self.assertEqual(nombre_corto('Urbanización Nueva Esperanza'), 'Urbanización N…')
+        self.assertEqual(nombre_corto('Junta'), 'Junta')
