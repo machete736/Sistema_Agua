@@ -167,15 +167,16 @@
   </style>
 
   <!-- PWA -->
-  <link rel="manifest" href="{% static 'pwa/manifest.json' %}">
+  <link rel="manifest" href="{{ iconos.manifiesto }}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ iconos.favicon_32x32 }}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{{ iconos.favicon_16x16 }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ iconos.icon_192 }}">
+  <link rel="shortcut icon" href="{{ iconos.favicon }}">
+  <link rel="apple-touch-icon" href="{{ iconos.apple_touch_icon }}">
   <meta name="theme-color" content="#1a6fa8">
-  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'pwa/favicon-32x32.png' %}">
-  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'pwa/favicon-16x16.png' %}">
-  <link rel="shortcut icon" href="{% static 'pwa/favicon.ico' %}">
-  <link rel="apple-touch-icon" href="{% static 'pwa/apple-touch-icon.png' %}">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Agua Potable">
+  <meta name="apple-mobile-web-app-title" content="{{ junta.nombre|default:'Agua Potable' }}">
 
   {% block extra_css %}{% endblock %}
 </head>

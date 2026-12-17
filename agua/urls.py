@@ -10,7 +10,7 @@ from . import views_ingresos
 from . import views_reporte_general
 from agua.qz_views import qz_certificado, qz_firmar
 from .token_junta import TokenConJuntaView
-from . import views_app, views_asistencia, views_banco, views_plataforma
+from . import iconos, views_app, views_asistencia, views_banco, views_plataforma
 
 # =============================================================
 # API — Django REST Framework
@@ -200,6 +200,12 @@ urlpatterns = [
 
     # Descarga del APK de cada junta (botón "Actualizar" de la app y enlace para WhatsApp)
     path('app/<slug:slug>/descargar/',           views_app.descargar_apk,        name='app_descargar'),
+
+    # Íconos (PC, celular, tableta) y manifiesto de cada junta, sacados de su logo
+    path('pwa/manifest.json',                    iconos.manifiesto,              name='pwa_manifiesto'),
+    path('pwa/<slug:slug>/manifest.json',        iconos.manifiesto,              name='pwa_manifiesto_junta'),
+    path('pwa/<slug:slug>/<str:nombre>',         iconos.icono,                   name='pwa_icono_junta'),
+    path('pwa/<str:nombre>',                     iconos.icono,                   name='pwa_icono'),
 
     # Página de ingreso de cada junta (ej. /paraiso/). Va AL FINAL para que
     # nunca tape otra pantalla del sistema con un solo tramo (ej. /socios/).

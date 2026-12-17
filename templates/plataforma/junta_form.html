@@ -53,6 +53,18 @@
               </div>
             {% endif %}
             <input type="file" name="logo" accept="image/*" class="form-control-file">
+            <small class="form-text text-muted">Con el logo se arman solos los íconos de la PC, el celular, la tableta
+              y la app Android de la junta. Sin logo se usa una gota de agua.</small>
+            {% if junta.pk and junta.slug %}
+              <div class="d-flex align-items-end flex-wrap mt-2" style="gap:12px">
+                {% with v=junta.logo.name|default:'gota'|urlencode %}
+                <figure class="text-center mb-0"><img src="{% url 'pwa_icono_junta' junta.slug 'favicon-32x32.png' %}?v={{ v }}" width="32" height="32" alt=""><figcaption class="small text-muted">PC</figcaption></figure>
+                <figure class="text-center mb-0"><img src="{% url 'pwa_icono_junta' junta.slug 'icon-192.png' %}?v={{ v }}" width="64" height="64" alt="" style="border-radius:14px;background:#e9ecef"><figcaption class="small text-muted">Android</figcaption></figure>
+                <figure class="text-center mb-0"><img src="{% url 'pwa_icono_junta' junta.slug 'apple-touch-icon.png' %}?v={{ v }}" width="64" height="64" alt="" style="border-radius:14px"><figcaption class="small text-muted">iPhone</figcaption></figure>
+                <figure class="text-center mb-0"><img src="{% url 'pwa_icono_junta' junta.slug 'icon-512.png' %}?v={{ v }}" width="96" height="96" alt="" style="background:#e9ecef;border-radius:8px"><figcaption class="small text-muted">Tableta / app</figcaption></figure>
+                {% endwith %}
+              </div>
+            {% endif %}
           </div>
 
           {% if not nueva %}
