@@ -82,6 +82,10 @@ class IconosTests(TestCase):
         self.assertEqual(self.client.get('/pwa/sin-logo/icon-512.png').status_code, 200)
         self.assertEqual(self.client.get('/pwa/icon-512.png').status_code, 200)  # genérico, sin junta
 
+    def test_logo_para_la_app_con_su_forma(self):
+        img = abrir(self.client.get('/pwa/calvario/logo-app.png'))
+        self.assertEqual(img.size, (300, 100))
+
     def test_nombre_o_junta_que_no_existe(self):
         self.assertEqual(self.client.get('/pwa/calvario/otro.png').status_code, 404)
         self.assertEqual(self.client.get('/pwa/no-existe/icon-512.png').status_code, 404)

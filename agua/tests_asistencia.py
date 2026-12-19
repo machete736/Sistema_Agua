@@ -321,6 +321,32 @@ class APIAsistenciaTests(BaseAsistencia):
         self.assertTrue(ana.foto_pendiente)
         self.assertFalse(ana.foto)
 
+    def test_foto_verificada_por_la_app_queda_en_el_carnet(self):
+        buffer = io.BytesIO()
+        Image.new('RGB', (900, 1200), (150, 130, 120)).save(buffer, format='JPEG')
+        r = self.api.post('/api/socio/asistencia/foto/',
+                          {'foto': SimpleUploadedFile('f.jpg', buffer.getvalue()), 'verificada': '1'}, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data['aprobada'])
+        ana = Socio.todos.get(pk=self.ana.pk)
+        self.assertTrue(ana.foto)
+        self.assertFalse(ana.foto_pendiente)
+        self.assertIn(ana.foto.name.split('/')[-1], r.data['foto_url'])
+
+    def test_foto_verificada_oscura_o_chica_se_rechaza(self):
+        for color, lado, texto in [((10, 10, 10), 900, 'oscura'), ((250, 250, 250), 900, 'demasiada luz'),
+                                   ((150, 130, 120), 200, 'chica')]:
+            buffer = io.BytesIO()
+            Image.new('RGB', (lado, lado), color).save(buffer, format='JPEG')
+            r = self.api.post('/api/socio/asistencia/foto/',
+                              {'foto': SimpleUploadedFile('f.jpg', buffer.getvalue()), 'verificada': '1'}, format='multipart')
+            self.assertEqual(r.status_code, 400, texto)
+            self.assertIn(texto, r.data['error'])
+        self.assertFalse(Socio.todos.get(pk=self.ana.pk).foto)
+
+    def test_perfil_trae_el_consumo_total(self):
+        self.assertIn('consumo_total', self.api.get('/api/socio/perfil/').data)
+
     def test_pagar_multa_con_qr_del_banco(self):
         evento = self.crear_evento()
         self.cerrar(evento)

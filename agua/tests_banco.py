@@ -214,6 +214,12 @@ class ModoDeCobroTests(BaseBanco):
         self.assertEqual(r.data['junta']['cobro_qr'], 'banco')
         self.assertEqual(r.data['junta']['nombre'], 'Junta Banco')
 
+    def test_perfil_trae_el_agua_consumida_en_total(self):
+        with tenant.en_junta(self.junta):
+            Lectura.objects.create(medidor=self.medidor, periodo='2020-01',
+                                   lectura_anterior=Decimal('5'), lectura_actual=Decimal('12'))
+        self.assertEqual(Decimal(str(self.api.get('/api/socio/perfil/').data['consumo_total'])), Decimal('12'))
+
     def test_socio_de_otra_junta_no_puede_pagar_este_recibo(self):
         otra = Junta.objects.create(nombre='Otra', slug='otra', cobro_qr=Junta.COBRO_BANCO)
         intruso = Usuario.objects.create_user('otra.1', password='1', rol='socio', junta=otra)

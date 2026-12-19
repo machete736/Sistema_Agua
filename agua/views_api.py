@@ -99,9 +99,15 @@ class SocioPerfilAPIView(APIView):
             ultimo_consumo = ultimo_recibo.lectura.consumo_cubos
             ultimo_periodo = ultimo_recibo.lectura.periodo_nombre
 
+        # Agua consumida en total (todas las lecturas de los medidores del socio, también como co-titular).
+        medidores = Medidor.objects.filter(Q(socio=socio) | Q(co_titulares=socio)).values_list('pk', flat=True)
+        consumo_total = Lectura.objects.filter(medidor_id__in=set(medidores)).aggregate(
+            total=Sum('consumo_cubos'))['total'] or Decimal('0.00')
+
         return Response({
             'socio': SocioPerfilSerializer(socio).data,
             'deuda_total': deuda_total,
+            'consumo_total': consumo_total,
             'recibos_pendientes': recibos_pendientes,
             'ultimo_consumo': ultimo_consumo,
             'ultimo_periodo': ultimo_periodo,

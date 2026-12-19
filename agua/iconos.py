@@ -38,6 +38,8 @@ ICONOS = {
     'android-1024.png': (1024, BLANCO, 0.08),
 }
 TAMANOS_ICO = [16, 32, 48]
+# El logo con su forma (sin cuadrado alrededor), para la cabecera de la app Android.
+LOGO_APP = 'logo-app.png'
 SEGUNDOS = 24 * 3600
 
 
@@ -102,6 +104,10 @@ def _bytes(junta, nombre):
         buf = BytesIO()
         if nombre == 'favicon.ico':
             hacer_icono(origen, 48).save(buf, 'ICO', sizes=[(t, t) for t in TAMANOS_ICO])
+        elif nombre == LOGO_APP:
+            logo = origen.copy()
+            logo.thumbnail((800, 800))
+            logo.save(buf, 'PNG', optimize=True)
         else:
             hacer_icono(origen, *ICONOS[nombre]).save(buf, 'PNG', optimize=True)
         datos = buf.getvalue()
@@ -114,7 +120,7 @@ def _junta(slug):
 
 
 def icono(request, nombre, slug=None):
-    if nombre not in ICONOS and nombre != 'favicon.ico':
+    if nombre not in ICONOS and nombre not in ('favicon.ico', LOGO_APP):
         raise Http404
     tipo = 'image/x-icon' if nombre == 'favicon.ico' else 'image/png'
     respuesta = HttpResponse(_bytes(_junta(slug), nombre), content_type=tipo)

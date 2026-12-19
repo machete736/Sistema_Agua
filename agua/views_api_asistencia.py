@@ -150,8 +150,26 @@ class AsistenciaSocioAPIView(APIView):
         })
 
 
+def foto_bien_iluminada(contenido):
+    """Comprobación del servidor para las fotos que la app ya revisó: tamaño y luz razonables.
+    Devuelve el motivo del rechazo o '' si está bien."""
+    from io import BytesIO
+    from PIL import Image, ImageStat
+    imagen = Image.open(BytesIO(contenido)).convert('L')
+    if min(imagen.size) < 300:
+        return 'La foto es muy chica. Tómala de nuevo más de cerca.'
+    brillo = ImageStat.Stat(imagen).mean[0]
+    if brillo < 45:
+        return 'La foto está muy oscura. Busca un lugar con más luz.'
+    if brillo > 225:
+        return 'La foto tiene demasiada luz. Evita el sol o el flash de frente.'
+    return ''
+
+
 class AsistenciaFotoAPIView(APIView):
-    """El socio sube su foto; vale recién cuando el admin o el tesorero la aprueba."""
+    """El socio sube su foto. Si la app ya comprobó que se ve bien la cara (verificada=1), queda en el carnet
+    al instante; si no (app antigua), espera a que el admin o el tesorero la apruebe. El admin la puede
+    cambiar siempre desde la web."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -165,6 +183,26 @@ class AsistenciaFotoAPIView(APIView):
             nueva = preparar_foto(archivo)
         except ValidationError as e:
             return Response({'error': e.messages[0]}, status=400)
+        if request.data.get('verificada') in ('1', 'true', True):
+            contenido = nueva.read()
+            nueva.seek(0)
+            motivo = foto_bien_iluminada(contenido)
+            if motivo:
+                return Response({'error': motivo}, status=400)
+            if socio.foto:
+                socio.foto.delete(save=False)
+            if socio.foto_pendiente:
+                socio.foto_pendiente.delete(save=False)
+            socio.foto = nueva
+            socio.foto_pendiente = None
+            socio.foto_pendiente_en = None
+            socio.save(update_fields=['foto', 'foto_pendiente', 'foto_pendiente_en'])
+            return Response({
+                'exitoso': True,
+                'aprobada': True,
+                'mensaje': 'Listo, tu foto ya está en tu carnet.',
+                'foto_url': _url(request, socio.foto),
+            })
         if socio.foto_pendiente:
             socio.foto_pendiente.delete(save=False)
         socio.foto_pendiente = nueva
